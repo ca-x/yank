@@ -1,5 +1,8 @@
 //! Database and clipboard work stays off the UI thread.
-use crate::network::{self, Shared};
+use crate::{
+    clipboard::{NativeClipboard, WriteFormat},
+    network::{self, Shared},
+};
 use std::{
     path::PathBuf,
     sync::{
@@ -60,9 +63,9 @@ pub enum Command {
     Resolve(String),
     Export(PathBuf),
     Import(PathBuf),
-    Copy(Clip, bool),
+    Copy(Clip, WriteFormat),
     CopySaved(String),
-    Paste(String),
+    Paste(String, WriteFormat),
     SaveView(yank_core::SavedView),
     RemoveView(String),
     SendDitto(Clip),
@@ -564,21 +567,12 @@ fn run(
                     Command::RemoveView(id) => {
                         store.remove_view(&id)?;
                     }
-                    Command::Paste(id) => {
+                    Command::Paste(id, format) => {
                         // List rows omit large payloads. Read the saved record here so a
                         // fast Enter never races selection hydration or pastes a stale edit.
                         let clip = saved_paste_clip(&store, &id)?;
-                        anyhow::ensure!(
-                            !clip.formats.iter().any(ClipFormat::is_file_list)
-                                || store.can_copy_local_files(&clip)?,
-                            "文件历史仅能复制本机捕获的路径；请在本机重新复制源文件"
-                        );
-                        clipboard
-                            .as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("系统剪贴板不可用"))?
-                            .write(&clip, false)?;
+                        write_history_clip(clipboard.as_ref(), &store, &clip, format)?;
                         paste()?;
-                        store.mark_used(&clip.id)?;
                         state.status("已发送粘贴按键");
                         completed_notice = Some("已发送粘贴按键".to_owned());
                         copied_id = Some(clip.id.clone());
@@ -588,32 +582,18 @@ fn run(
                             .get(&id)?
                             .filter(|clip| !clip.deleted)
                             .ok_or_else(|| anyhow::anyhow!("记录已不存在"))?;
-                        anyhow::ensure!(
-                            !clip.formats.iter().any(ClipFormat::is_file_list)
-                                || store.can_copy_local_files(&clip)?,
-                            "文件历史仅能复制本机捕获的路径；请在本机重新复制源文件"
-                        );
-                        clipboard
-                            .as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("系统剪贴板不可用"))?
-                            .write(&clip, false)?;
-                        store.mark_used(&clip.id)?;
+                        write_history_clip(
+                            clipboard.as_ref(),
+                            &store,
+                            &clip,
+                            WriteFormat::Original,
+                        )?;
                         state.status("已复制，可以接着使用了");
                         completed_notice = Some("已复制，可以接着使用了".to_owned());
                         copied_id = Some(clip.id.clone());
                     }
-                    Command::Copy(clip, plain) => {
-                        anyhow::ensure!(
-                            plain
-                                || !clip.formats.iter().any(ClipFormat::is_file_list)
-                                || store.can_copy_local_files(&clip)?,
-                            "文件历史仅能复制本机捕获的路径；请在本机重新复制源文件"
-                        );
-                        clipboard
-                            .as_ref()
-                            .ok_or_else(|| anyhow::anyhow!("系统剪贴板不可用"))?
-                            .write(&clip, plain)?;
-                        store.mark_used(&clip.id)?;
+                    Command::Copy(clip, format) => {
+                        write_history_clip(clipboard.as_ref(), &store, &clip, format)?;
                         state.status("已复制，可以接着使用了");
                         completed_notice = Some("已复制，可以接着使用了".to_owned());
                         copied_id = Some(clip.id.clone());
@@ -653,7 +633,7 @@ fn run(
                             .get(&remote.clip.id)?
                             .is_some_and(|c| !c.deleted && c.version_id == remote.clip.version_id)
                     {
-                        clipboard.write(&remote.clip, false)?;
+                        clipboard.write(&remote.clip, WriteFormat::Original)?;
                     }
                     #[cfg(target_os = "android")]
                     state.status("收到远端记录，可在前台选择复制");
@@ -714,9 +694,8 @@ fn run(
                     .strip_prefix("smart:")
                     .and_then(|id| views.iter().find(|view| view.id == id));
                 let prefs = store.preferences()?;
-                let (search, kind, cutoff) = if let Some(view) = saved {
+                let (kind, cutoff) = if let Some(view) = saved {
                     (
-                        view.query.as_str(),
                         view.filter.as_str(),
                         if view.days == 0 {
                             i64::MIN
@@ -726,7 +705,6 @@ fn run(
                     )
                 } else {
                     (
-                        query.as_str(),
                         filter.as_str(),
                         if history_expanded || !query.trim().is_empty() || filter == "pinned" {
                             i64::MIN
@@ -735,7 +713,7 @@ fn run(
                         },
                     )
                 };
-                let window = store.history_window(search, kind, cutoff, limit)?;
+                let window = store.history_window(&query, kind, cutoff, limit)?;
                 let mut clips = window.clips;
                 attach_thumbnails(&store, &mut clips, &mut thumbnails);
                 let has_more = window.has_more;
@@ -896,6 +874,25 @@ fn saved_paste_clip(store: &Store, id: &str) -> anyhow::Result<Clip> {
         .ok_or_else(|| anyhow::anyhow!("记录已不存在，请重新选择"))?;
     anyhow::ensure!(!clip.deleted, "记录已删除，无法粘贴");
     Ok(clip)
+}
+
+fn write_history_clip(
+    clipboard: Option<&NativeClipboard>,
+    store: &Store,
+    clip: &Clip,
+    format: WriteFormat,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        format == WriteFormat::PlainText
+            || !clip.formats.iter().any(ClipFormat::is_file_list)
+            || store.can_copy_local_files(clip)?,
+        "文件历史仅能复制本机捕获的路径；请在本机重新复制源文件"
+    );
+    clipboard
+        .ok_or_else(|| anyhow::anyhow!("系统剪贴板不可用"))?
+        .write(clip, format)?;
+    store.mark_used(&clip.id)?;
+    Ok(())
 }
 
 #[cfg(not(target_os = "android"))]

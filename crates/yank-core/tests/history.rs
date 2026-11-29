@@ -1,6 +1,73 @@
 use yank_core::{Clip, CloseBehavior, Preferences, Store, WindowStyle, history::HistoryRange};
 
 #[test]
+fn unchanged_clipboard_cannot_recreate_a_deleted_clip_after_reopening() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("history.sqlite3");
+    let poll = |store: &Store, text: &str| {
+        store
+            .observe_clipboard(Some(Clip::text("device", text)), "device")
+            .unwrap()
+    };
+    let store = Store::open(&path).unwrap();
+    let saved = poll(&store, "original").unwrap();
+    let cursor = store.page(0, 100).unwrap().cursor;
+    assert!(poll(&store, "original").is_none());
+    assert_eq!(store.page(0, 100).unwrap().cursor, cursor);
+    store
+        .mutate(&saved.id, "device", |clip| clip.deleted = true)
+        .unwrap();
+    drop(store);
+
+    let store = Store::open(&path).unwrap();
+    assert!(poll(&store, "original").is_none());
+    assert!(store.list("", "all", 10, 0).unwrap().is_empty());
+    assert!(poll(&store, "another").is_some());
+    let copied_again = poll(&store, "original").unwrap();
+    assert_ne!(copied_again.id, saved.id);
+    assert!(store.observe_clipboard(None, "device").unwrap().is_none());
+    assert_eq!(poll(&store, "original").unwrap().id, copied_again.id);
+}
+
+#[test]
+fn failed_clipboard_capture_retries_the_same_observation() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("history.sqlite3");
+    let store = Store::open(&path).unwrap();
+    let database = rusqlite::Connection::open(&path).unwrap();
+    database
+        .execute_batch(
+            "CREATE TRIGGER reject_capture BEFORE INSERT ON changes
+         BEGIN SELECT RAISE(ABORT, 'capture interrupted'); END;",
+        )
+        .unwrap();
+    let clip = Clip::text("device", "retry me");
+    assert!(
+        store
+            .observe_clipboard(Some(clip.clone()), "device")
+            .is_err()
+    );
+    assert!(store.list("", "all", 10, 0).unwrap().is_empty());
+    database
+        .execute_batch("DROP TRIGGER reject_capture")
+        .unwrap();
+    assert_eq!(
+        store
+            .observe_clipboard(Some(clip.clone()), "device")
+            .unwrap()
+            .unwrap()
+            .id,
+        clip.id
+    );
+    assert!(
+        store
+            .observe_clipboard(Some(clip), "device")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn old_preferences_default_to_recent_history_and_first_close_prompt() {
     let preferences: Preferences = serde_json::from_str("{}").unwrap();
     assert_eq!(preferences.history_range, HistoryRange::Day3);

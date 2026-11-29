@@ -39,6 +39,7 @@ h3 { font-size: 16px; font-weight: 600 }
 .button.danger, .quiet.danger { color: var(--danger); background: transparent; box-shadow: none }
 .quiet { padding: 8px 10px; background: transparent; color: var(--muted) }
 .button .kubai-icon { width: 18px; height: 18px }
+#connect-top .kubai-icon { display: none }
 button:active:enabled { filter: brightness(.93) }
 @media (hover: hover) and (pointer: fine) {
   .quiet:hover:enabled, .nav-item:hover, .clip-row:hover { background: var(--selection); color: var(--fg) }
@@ -100,6 +101,11 @@ kbd { font: 11px/1.5 ui-monospace, monospace; border: 1px solid var(--border); b
 .day-heading { padding: 14px 16px 4px; color: var(--muted); font-size: 12px; font-weight: 650 }
 .selectable-row { display: flex; align-items: stretch; padding-inline: 4px; border-bottom: 1px solid var(--border) }
 .selectable-row:last-child { border-bottom: 0; margin-bottom: 4px }
+.row-copy { flex: 0 0 44px; align-self: center; height: 44px; padding: 0 }
+.row-copy .kubai-icon { width: 20px; height: 20px }
+@media (hover: hover) and (pointer: fine) {
+  .selectable-row:not(:hover):not(:focus-within) .row-copy { opacity: 0 }
+}
 .row-check { width: 36px; flex-shrink: 0; display: grid; place-items: center }
 input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; margin: 0 }
 .clip-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) minmax(72px, 25%); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 74px; border: 0; border-radius: 7px; background: transparent; text-align: left; padding: 10px 12px }
@@ -190,7 +196,9 @@ form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px;
   .topbar { min-height: 56px }
   .topbar > span { display: none }
   .top-actions { width: 100%; gap: 6px; flex-wrap: wrap }
-  #connect-top { margin-left: auto }
+  #connect-top { margin-left: auto; width: 44px; padding: 0 }
+  #connect-top .kubai-icon { display: block }
+  #connect-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   .main-content { padding-block: 22px max(16px, env(safe-area-inset-bottom)) }
   .page-heading { margin-bottom: 16px }
   .page-heading p { font-size: 13px }

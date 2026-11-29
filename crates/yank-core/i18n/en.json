@@ -2,6 +2,8 @@
   "locale": "en",
   "messages": {
     "client.detail.copy": "Copy",
+    "client.detail.paste_plain": "Paste as plain text (Shift+Enter)",
+    "client.detail.no_plain_text": "This record has no plain text to paste.",
     "client.detail.unpin": "Unpin",
     "client.bulk.partial": "Deleted {0}; remaining records were not processed: {error}",
     "client.bulk.deleted": "Deleted {0} records",

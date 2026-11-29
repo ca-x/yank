@@ -61,6 +61,12 @@ class Element {
     walk(this);return result;
   }
   querySelector(selector) {return this.querySelectorAll(selector)[0] || null;}
+  closest(selector) {
+    for(let el=this;el;el=el.parentElement) {
+      if(selector.split(",").some(part=>el.matches(part.trim())))return el;
+    }
+    return null;
+  }
   addEventListener(name, listener) {this["on" + name] = listener;}
   focus() {this.ownerDocument.activeElement = this;}
   showModal() {this.open = true;}
@@ -201,6 +207,7 @@ test("dynamic strings use known keys and have no untranslated prose", () => {
   // Audit every quoted literal, including single-word labels. The explicit
   // exceptions are protocol names, CSS selectors/classes, tags, keys and glyphs.
   const structural = new Set([
+    "quiet row-copy", "sr-only", "kubai-icon", "/icons/copy.svg", "title",
     "nearest", "label", "clip-origin", "clip-source", "row-check", "empty-library", "account-actions", "pointerdown",
     "closing", ".clip-time[data-timestamp]",
     "[data-theme-choice]", "[data-record-title]", "day-heading", "selectable-row", "input", "checkbox", "type", "yank-backup.json", "pinned",
@@ -218,7 +225,7 @@ test("dynamic strings use known keys and have no untranslated prose", () => {
     "open", "selected", "session", "start", "system", "theme.", "yank-page.json", "yank.appearance", "yank.token"
   ]);
   const quotedSource = app.replace(/`([^`]*?)`/g, (_, template) => {
-    assert.ok(template.startsWith("/api/") || template.startsWith(".clip-row["), `Unkeyed template: ${template}`);
+    assert.ok(template.startsWith("/api/") || template.startsWith(".clip-row[") || template.startsWith(".row-copy["), `Unkeyed template: ${template}`);
     return "";
   });
   for (const match of quotedSource.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)) {
@@ -388,4 +395,48 @@ test("a late library response cannot replace a newer filter or its selection", a
   assert.equal(document.querySelector(".clip-row").dataset.id,"new");
   assert.equal(document.querySelector("#result-count").textContent,"1 record");
   assert.equal(document.querySelector("#library-layout").inert,false);
+});
+
+test("search can copy the first match or navigate to another result without a pointer", async () => {
+  const {run,context,document}=setup();
+  const written=[];
+  context.navigator.clipboard={writeText:async text=>written.push(text)};
+  run(app);
+  run(`token="session";clips=["a","b"].map(id=>({id,kind:"text",description:id,text:"body "+id,formats:[],updated_at:0}));render();`);
+  const search=document.querySelector("#search");
+  const key=(target,key,modifiers={})=>{
+    let handled=false;
+    document.onkeydown({target,key,preventDefault(){handled=true;},...modifiers});
+    return handled;
+  };
+  search.focus();
+  assert.equal(key(search,"Enter",{isComposing:true}),false);
+  assert.equal(key(search,"ArrowDown",{shiftKey:true}),false);
+  assert.equal(key(search,"Enter"),true);
+  assert.deepEqual(written,["body a"]);
+  assert.equal(key(search,"ArrowDown"),true);
+  assert.equal(document.activeElement.dataset.id,"a");
+  key(document.activeElement,"ArrowDown");
+  assert.equal(document.activeElement.dataset.id,"b");
+  key(document.activeElement,"Enter");
+  assert.deepEqual(written,["body a","body b"]);
+  search.value="unresolved";search.oninput();
+  key(search,"Enter");
+  assert.equal(written.length,2);
+});
+
+test("row copy uses its own text, retains the open record and omits binary-only actions", async () => {
+  const {run,context,document,i18n}=setup();
+  const written=[];
+  context.navigator.clipboard={writeText:async text=>written.push(text)};
+  run(app);
+  run(`token="session";clips=["a","b","image"].map(id=>({id,kind:id==="image"?"image":"text",description:id,text:id==="image"?"":"body "+id,formats:[],updated_at:0}));render();select("b");`);
+  const buttons=document.querySelectorAll(".row-copy");
+  assert.equal(buttons.length,2);
+  await buttons[0].click();
+  assert.deepEqual(written,["body a"]);
+  assert.equal(document.querySelector("#detail-title").textContent,"b");
+  assert.equal(buttons[0].textContent,"Copy text from “a”");
+  i18n.setLanguage("zh");
+  assert.equal(buttons[0].textContent,"复制“a”的文字");
 });

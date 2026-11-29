@@ -3,6 +3,7 @@ mod controls;
 mod desktop;
 use crate::l10n::text;
 use crate::{
+    clipboard::WriteFormat,
     network::{Association, Decision},
     worker::{CaptureSource, Command, Snapshot, Worker},
 };
@@ -240,6 +241,15 @@ impl Ui {
                 .and_then(|s| s.selected.as_ref().filter(|c| c.id == id).cloned())
         })
     }
+    fn with_history<T>(&self, read: impl FnOnce(Option<&Snapshot>) -> T) -> T {
+        self.snapshot.with(|snapshot| {
+            read(
+                snapshot
+                    .as_ref()
+                    .filter(|s| s.query == self.query.get() && s.filter == self.filter.get()),
+            )
+        })
+    }
     fn search(&self, query: String, filter: String) {
         self.checked_clips.set(Default::default());
         self.focus_row.set(None);
@@ -249,6 +259,11 @@ impl Ui {
         self.filter.set(filter.clone());
         self.limit.set(100);
         self.send(Command::Search(query, filter, 100));
+    }
+
+    fn open_saved_search(&self, view: yank_core::SavedView) {
+        self.page.set("history".into());
+        self.search(view.query, format!("smart:{}", view.id));
     }
 
     fn choose(&self, clip: Clip) {
@@ -275,7 +290,7 @@ impl Ui {
     }
     fn copy_clip(&self, clip: Clip) {
         if is_desktop() {
-            self.send(Command::Copy(clip, false));
+            self.send(Command::Copy(clip, WriteFormat::Original));
         } else if !clip.text.is_empty() {
             set_clipboard(clip.text);
             self.notice.set("已复制，可以接着使用了".into());
@@ -683,9 +698,11 @@ pub fn app() -> impl IntoElement {
     );
     let state = ui.clone();
     on_key("ctrl+enter", move |_| {
-        if let Some(clip) = state.selected() {
+        if matches!(state.page.get().as_str(), "history" | "detail" | "preview")
+            && let Some(clip) = state.selected().filter(|clip| !clip.text.is_empty())
+        {
             if is_desktop() {
-                state.send(Command::Copy(clip, true));
+                state.send(Command::Copy(clip, WriteFormat::PlainText));
             } else {
                 set_clipboard(clip.text);
             }
@@ -869,12 +886,8 @@ fn feedback(ui: Ui) -> impl IntoElement {
 }
 fn navigate(ui: &Ui, delta: isize, focus_row: bool) {
     let selected = ui.selected.get();
-    let target = ui.snapshot.with(|snapshot| {
-        let snapshot = snapshot.as_ref()?;
-        if snapshot.query != ui.query.get() || snapshot.filter != ui.filter.get() {
-            return None;
-        }
-        let clips = &snapshot.clips;
+    let target = ui.with_history(|snapshot| {
+        let clips = &snapshot?.clips;
         let last = clips.len().checked_sub(1)?;
         let index = clips
             .iter()
@@ -982,11 +995,7 @@ fn sidebar(ui: Ui) -> impl IntoElement {
                         active.page.get() == "history"
                             && active.filter.get() == format!("smart:{}", item.get().id)
                     },
-                    move || {
-                        let filter = format!("smart:{}", item.get().id);
-                        ui.page.set("history".into());
-                        ui.search(ui.query.get(), filter);
-                    },
+                    move || ui.open_saved_search(item.get()),
                 )
             },
         ))
@@ -1278,6 +1287,17 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
             } else {
                 nsh_core::keymap::When::NotEditing
             };
+            if search_focused.get() {
+                let state = state.clone();
+                on_key_with(
+                    "shift+enter",
+                    KeyOptions {
+                        when,
+                        ..Default::default()
+                    },
+                    move |_| desktop::paste_selected(&state, None, WriteFormat::PlainText),
+                );
+            }
             for (key, delta) in [("arrowdown", 1), ("arrowup", -1)] {
                 if !search_focused.get() {
                     continue;
@@ -1304,7 +1324,7 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                         when,
                         ..Default::default()
                     },
-                    move |_| desktop::paste_selected(state.clone(), Some(index)),
+                    move |_| desktop::paste_selected(&state, Some(index), WriteFormat::Original),
                 );
             }
         });
@@ -1342,7 +1362,7 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                         .auto_focus(is_desktop())
                         .on_submit({
                             let ui = ui.clone();
-                            move |_| desktop::paste_selected(ui.clone(), None)
+                            move |_| desktop::paste_selected(&ui, None, WriteFormat::Original)
                         }),
                     ),
                 )
@@ -1372,15 +1392,14 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                 .gap_2()
                 .child(history_selection(ui.clone()))
                 .child(hint(move || {
-                    info.snapshot.with(|s| {
-                        s.as_ref()
-                            .map(|s| {
-                                crate::l10n::message(
-                                    "{0} 条结果",
-                                    &[("0", (s.clips.len()).to_string())],
-                                )
-                            })
-                            .unwrap_or_else(|| crate::l10n::tr("正在读取本地历史…"))
+                    info.with_history(|s| {
+                        s.map(|s| {
+                            crate::l10n::message(
+                                "{0} 条结果",
+                                &[("0", (s.clips.len()).to_string())],
+                            )
+                        })
+                        .unwrap_or_else(|| crate::l10n::tr("正在读取本地历史…"))
                     })
                 }))
                 .child(view().flex_1())
@@ -1394,6 +1413,17 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                         move || {
                             let ui = ui.clone();
                             quiet_action("保存筛选为智能列表", move || {
+                                let filter = ui.filter.get();
+                                let days = ui.snapshot.with(|snapshot| {
+                                    let id = filter.strip_prefix("smart:")?;
+                                    snapshot
+                                        .as_ref()?
+                                        .views
+                                        .iter()
+                                        .find(|view| view.id == id)
+                                        .map(|view| view.days)
+                                });
+                                ui.smart_days.set(days.unwrap_or(0));
                                 ui.page.set("smart".into())
                             })
                         }
@@ -1412,63 +1442,28 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                         .min_w_0()
                         .child(
                             virtual_list(
-                                move || {
-                                    rows.snapshot
-                                        .with(|s| s.as_ref().map(|s| s.clips.len()).unwrap_or(0))
-                                },
+                                move || rows.with_history(|s| s.map_or(0, |s| s.clips.len())),
                                 move |at| clip_row(row.clone(), at),
                             )
                             .keys(move || {
-                                keys.snapshot.with(|s| {
-                                    s.as_ref()
-                                        .map(|s| {
-                                            s.clips.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
-                                        })
-                                        .unwrap_or_default()
+                                keys.with_history(|s| {
+                                    s.map(|s| {
+                                        s.clips.iter().map(|c| c.id.clone()).collect::<Vec<_>>()
+                                    })
+                                    .unwrap_or_default()
                                 })
                             })
                             .element_ref(&ui.history_list)
                             .estimated_item_size(px(70.0))
                             .flex_1()
-                            .empty(
-                                surface()
-                                    .child(
-                                        text({
-                                            let ui = ui.clone();
-                                            move || {
-                                                crate::l10n::tr(
-                                                    if ui.query.get().is_empty()
-                                                        && ui.filter.get() == "all"
-                                                    {
-                                                        "复制过的内容，会留在这里"
-                                                    } else {
-                                                        "没有匹配的记录"
-                                                    },
-                                                )
-                                            }
-                                        })
-                                        .text_lg()
-                                        .font_weight(FontWeight::SEMIBOLD),
-                                    )
-                                    .child(hint({
-                                        let ui = ui.clone();
-                                        move || {
-                                            if ui.query.get().is_empty() && ui.filter.get() == "all"
-                                            {
-                                                "先复制一段文字，或点“记录剪贴板”。不登录也能使用。"
-                                            } else {
-                                                "试试其他关键词，或切回全部记录。"
-                                            }
-                                        }
-                                    })),
-                            ),
+                            .empty(empty_history(ui.clone())),
                         )
                         .child(when(
                             {
                                 let ui = ui.clone();
                                 move || {
-                                    ui.snapshot.with(|snapshot| {
-                                        snapshot.as_ref().is_some_and(|snapshot| {
+                                    ui.with_history(|snapshot| {
+                                        snapshot.is_some_and(|snapshot| {
                                             snapshot.has_more || snapshot.has_earlier
                                         })
                                     })
@@ -1525,6 +1520,36 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                 )),
         )
 }
+fn empty_history(ui: Ui) -> impl IntoElement {
+    let query = ui.query;
+    let filter = ui.filter;
+    let unfiltered = computed(move || query.get().is_empty() && filter.get() == "all");
+    when(
+        move || ui.with_history(|snapshot| snapshot.is_some()),
+        move || {
+            surface()
+                .child(
+                    text(move || {
+                        crate::l10n::tr(if unfiltered.get() {
+                            "复制过的内容，会留在这里"
+                        } else {
+                            "没有匹配的记录"
+                        })
+                    })
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(hint(move || {
+                    if unfiltered.get() {
+                        "先复制一段文字，或点“记录剪贴板”。不登录也能使用。"
+                    } else {
+                        "试试其他关键词，或切回全部记录。"
+                    }
+                }))
+        },
+    )
+}
+
 fn history_filters(ui: Ui) -> impl IntoElement {
     let mut chips = nsh_base::radio_group().flex_row().flex_wrap().gap_1();
     for (label, filter) in [
@@ -1565,11 +1590,10 @@ fn history_selection(ui: Ui) -> impl IntoElement {
     let count = ui.clone();
     let loaded = ui.clone();
     view().flex_row().flex_wrap().gap_2().items_center()
-        .child(when(move || loaded.snapshot.with(|snapshot| snapshot.as_ref().is_some_and(|snapshot|
-            !snapshot.clips.is_empty() && loaded.query.get() == snapshot.query && loaded.filter.get() == snapshot.filter)), move || {
+        .child(when(move || loaded.with_history(|snapshot| snapshot.is_some_and(|s| !s.clips.is_empty())), move || {
             let all = all.clone();
             quiet_action("选择已加载记录", move || {
-                let ids = all.snapshot.with(|snapshot| snapshot.as_ref().into_iter()
+                let ids = all.with_history(|snapshot| snapshot.into_iter()
                     .flat_map(|snapshot| &snapshot.clips).take(1000).map(|clip| clip.id.clone()).collect());
                 all.checked_clips.set(ids);
             })
@@ -1685,10 +1709,8 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
     let current = computed({
         let ui = ui.clone();
         move || {
-            ui.snapshot.with(|snapshot| {
-                snapshot
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.clips.get(at.index()).cloned())
+            ui.with_history(|snapshot| {
+                snapshot.and_then(|snapshot| snapshot.clips.get(at.index()).cloned())
             })
         }
     });
@@ -1732,20 +1754,21 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
                     move |_| navigate(&ui, delta, true),
                 );
             }
-            let ui = paste.clone();
-            on_key_with(
-                "enter",
-                KeyOptions {
-                    when: nsh_core::keymap::When::NotEditing,
-                    for_focus: true,
-                    ..Default::default()
-                },
-                move |_| {
-                    if let Some(clip) = current.get() {
-                        desktop::paste_record(ui.clone(), clip.id);
-                    }
-                },
-            );
+            for (key, format) in [
+                ("enter", WriteFormat::Original),
+                ("shift+enter", WriteFormat::PlainText),
+            ] {
+                let ui = paste.clone();
+                on_key_with(
+                    key,
+                    KeyOptions {
+                        when: nsh_core::keymap::When::NotEditing,
+                        for_focus: true,
+                        ..Default::default()
+                    },
+                    move |_| desktop::paste_selected(&ui, Some(at.index()), format),
+                );
+            }
         }
     });
     let trigger = nsh_base::button()
@@ -1872,11 +1895,13 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
         .child(when(
             move || is_desktop() && at.index() < 10,
             move || {
-                keycap(format!(
-                    "{}{}",
-                    if apple_keys() { "⌘" } else { "⌃" },
-                    (at.index() + 1) % 10
-                ))
+                keycap(move || {
+                    format!(
+                        "{}{}",
+                        if apple_keys() { "⌘" } else { "⌃" },
+                        (at.index() + 1) % 10
+                    )
+                })
             },
         ));
     let copy = ui.clone();
@@ -1899,6 +1924,7 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
                     copy.send(Command::CopySaved(clip.id));
                 }
             }))
+            .child(plain_paste_menu_item(ui.clone(), current))
             .child(controls::menu_command(
                 move || {
                     crate::l10n::tr(if current.get().is_some_and(|clip| clip.pinned) {
@@ -2028,6 +2054,29 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
             )
         })
 }
+fn plain_paste_menu_item(ui: Ui, current: Memo<Option<Clip>>) -> impl IntoElement {
+    when(
+        move || {
+            is_desktop()
+                && current.with(|clip| clip.as_ref().is_some_and(|clip| !clip.text.is_empty()))
+        },
+        move || {
+            let ui = ui.clone();
+            controls::menu_command(
+                "粘贴为纯文本（Shift+Enter）",
+                "file-text",
+                move || {
+                    current.with(|clip| {
+                        if let Some(clip) = clip {
+                            desktop::paste_record(&ui, clip, WriteFormat::PlainText);
+                        }
+                    });
+                },
+            )
+        },
+    )
+}
+
 fn details(ui: Ui) -> impl IntoElement {
     let empty = ui.clone();
     let selected = ui.clone();
@@ -2120,7 +2169,7 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                                 let ui = paste.clone();
                                 action("粘贴到原应用", true, move || {
                                     if let Some(clip) = ui.selected() {
-                                        desktop::paste_record(ui.clone(), clip.id);
+                                        desktop::paste_record(&ui, &clip, WriteFormat::Original);
                                     }
                                 })
                             }))
@@ -2221,6 +2270,7 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                                         "file-text",
                                         move || more.detail_more.update(|value| *value = !*value),
                                     ))
+                                    .child(plain_paste_menu_item(ui.clone(), current))
                                     .child(controls::menu_command(
                                         "发送到远端 Ditto",
                                         "arrow-right",
@@ -3031,13 +3081,11 @@ fn smart_editor(ui: Ui) -> impl IntoElement {
                             .cloned()
                     })
                 });
-                let (query, filter) = previous
-                    .map(|v| (v.query, v.filter))
-                    .unwrap_or_else(|| (save.query.get(), filter));
+                let filter = previous.map_or(filter, |view| view.filter);
                 save.send(Command::SaveView(yank_core::SavedView {
                     id: yank_core::new_id(),
                     name: title,
-                    query,
+                    query: save.query.get(),
                     filter,
                     days: save.smart_days.get(),
                     icon: "list".into(),
@@ -3254,11 +3302,7 @@ fn lists(ui: Ui) -> impl IntoElement {
                     action(
                         move || saved_view_label(&item.get()),
                         false,
-                        move || {
-                            let filter = format!("smart:{}", item.get().id);
-                            ui.page.set("history".into());
-                            ui.search(ui.query.get(), filter);
-                        },
+                        move || ui.open_saved_search(item.get()),
                     )
                 },
             ))
@@ -4208,7 +4252,9 @@ mod tests {
             "keyboard selection must not open detail on narrow windows"
         );
         app.press_key("enter")?;
-        assert!(matches!(commands.try_recv().unwrap(), Command::Paste(id) if id == "record-2"));
+        assert!(
+            matches!(commands.try_recv().unwrap(), Command::Paste(id, WriteFormat::Original) if id == "record-2")
+        );
         assert!(
             commands.try_recv().is_err(),
             "one Enter must send one paste"
@@ -4226,7 +4272,7 @@ mod tests {
             let (mut app, commands, _directory) = quick_paste_app(os);
             app.press_key("mod+0")?;
             assert!(
-                matches!(commands.try_recv().unwrap(), Command::Paste(id) if id == "record-10")
+                matches!(commands.try_recv().unwrap(), Command::Paste(id, WriteFormat::Original) if id == "record-10")
             );
             assert!(commands.try_recv().is_err());
         }
@@ -4239,8 +4285,22 @@ mod tests {
         app.press("列表外详情")?;
         app.wait_for("粘贴到原应用")?;
         app.press("粘贴到原应用")?;
-        assert!(matches!(commands.try_recv().unwrap(), Command::Paste(id) if id == "record-1"));
+        assert!(
+            matches!(commands.try_recv().unwrap(), Command::Paste(id, WriteFormat::Original) if id == "record-1")
+        );
         assert!(commands.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn detail_menu_pastes_the_saved_text_without_formatting() -> Result<(), String> {
+        let (mut app, commands, _directory) = quick_paste_app(nsh_core::platform::Os::Linux);
+        app.press("列表外详情")?;
+        app.press("更多")?;
+        app.press("粘贴为纯文本（Shift+Enter）")?;
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::Paste(id, WriteFormat::PlainText)) if id == "record-1")
+        );
         Ok(())
     }
 
@@ -4278,10 +4338,25 @@ mod tests {
         app.press_key("enter")?;
         let command = commands.try_recv().unwrap();
         assert!(
-            matches!(&command, Command::Paste(id) if id == "record-3"),
+            matches!(&command, Command::Paste(id, WriteFormat::Original) if id == "record-3"),
             "selected record after arrow navigation: {command:?}"
         );
         assert!(commands.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn shift_enter_pastes_plain_text_from_search_without_waiting_for_details() -> Result<(), String>
+    {
+        let (mut app, commands, _directory) = quick_paste_app(nsh_core::platform::Os::MacOs);
+        app.press_key("shift+enter")?;
+        assert!(
+            matches!(commands.try_recv(), Ok(Command::Paste(id, WriteFormat::PlainText)) if id == "record-1")
+        );
+        assert!(
+            commands.try_recv().is_err(),
+            "one shortcut must produce only one paste"
+        );
         Ok(())
     }
 
@@ -4292,6 +4367,7 @@ mod tests {
         app.press_key("arrowdown")?;
         app.press_key("mod+1")?;
         app.press_key("enter")?;
+        app.press_key("shift+enter")?;
         assert!(
             commands.try_recv().is_err(),
             "editing a draft must not select or paste history"
@@ -4307,6 +4383,7 @@ mod tests {
             assert!(matches!(command, Command::Search(..)));
         }
         app.press_key("enter")?;
+        app.press_key("shift+enter")?;
         assert!(
             commands.try_recv().is_err(),
             "pending search must not paste a stale row"

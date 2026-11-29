@@ -11,6 +11,8 @@
 - 默认关闭的自动清理：总条数或按类型限额，可结合天数；收藏不删。清理产生同步删除，规则只属于本机。
 - 顺序复制与桌面粘贴队列、自动收集、最多八张置顶悬浮卡片。
 - 紧凑历史卡片、悬停操作、右键菜单与多选删除；详情先阅读，再按需编辑，草稿显式保存或放弃。
+- 桌面历史按 Enter 粘贴原格式，Shift+Enter 只粘贴文字。也可在记录右键菜单或详情的“更多”中选择纯文本粘贴。
+- 打开智能列表会回填保存的搜索词。可以在原有内容类型和时间范围内修改搜索，再另存为新列表。
 - 设置支持分组搜索、组合键录入和合并草稿保存；队列支持调整顺序、移除及撤销取出。
 - 设备码或局域网发现配对，首次需要对端确认；可选择仅互通，或自行登录关联账号。
 - 默认中继、仅直连、自动 NAT/中继回退；设备间走加密 QUIC + Protobuf。
@@ -36,7 +38,7 @@ Android 采用前台手动捕获和复制，不承诺后台读取其他应用剪
 
 深色与窄屏示例：[原生客户端](docs/screenshots/native-history-dark.png) · [管理页](docs/screenshots/server-history-dark.png) · [手机宽度](docs/screenshots/server-mobile-dark.png)。
 
-管理页支持批量选择/删除，导出当前加载页或全部账号记录。全量导出使用一致读快照，包含有效记录、完整格式内容与智能列表；不是包含删除日志的数据库镜像。窄屏也可筛选内容类型，关闭预览后回到原记录。
+管理页可在列表中直接复制文字。搜索后按 Enter 复制首条结果，或用方向键选中其他记录再按 Enter。支持批量选择/删除，导出当前加载页或全部账号记录。全量导出使用一致读快照，包含有效记录、完整格式内容与智能列表；不是包含删除日志的数据库镜像。窄屏也可筛选内容类型，关闭预览后回到原记录。
 
 ## 自托管
 
@@ -58,7 +60,7 @@ docker run --rm \
   -e YANK_PUBLIC_URL=https://yank.example.com \
   -e YANK_RELAY_URL=https://relay.example.com \
   -e YANK_COOKIE_SECURE=true \
-  -v yank-data:/data ghcr.io/ca-x/yank:0.3.2
+  -v yank-data:/data ghcr.io/ca-x/yank:0.3.3
 ```
 
 公网部署为 API 和中继配置反向代理/TLS，`YANK_RELAY_URL` 必须是客户端可达的地址。API 默认 7219/tcp，中继默认 7220/tcp。自动 NAT 地址发现可配置 `YANK_TLS_CERT`、`YANK_TLS_KEY`、`YANK_QUIC_BIND`（默认 7842/udp），并按需发布该 UDP 端口。`YANK_STORAGE_DISABLED=true` 只禁用持久化 API，不影响账号发现与中继。

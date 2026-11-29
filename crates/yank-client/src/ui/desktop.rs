@@ -1,6 +1,6 @@
 //! Native desktop chrome, floating cards, tray and global shortcuts.
 use super::{
-    Ui,
+    Ui, WriteFormat,
     controls::{action, hint, surface},
 };
 use crate::worker::Command;
@@ -384,41 +384,41 @@ fn panel_frame(
     }
 }
 
-pub(super) fn paste_selected(ui: Ui, index: Option<usize>) {
+pub(super) fn paste_selected(ui: &Ui, index: Option<usize>, format: WriteFormat) {
     if !is_desktop() {
         return;
     }
-    let id = ui.snapshot.with(|snapshot| {
-        let snapshot = snapshot.as_ref()?;
-        if snapshot.query != ui.query.get() || snapshot.filter != ui.filter.get() {
-            return None;
-        }
+    let handled = ui.with_history(|snapshot| {
+        let snapshot = snapshot?;
         let selected = ui.selected.get();
-        paste_target(&snapshot.clips, &selected, index)
+        let clip = paste_target(&snapshot.clips, &selected, index)?;
+        ui.selected.set(clip.id.clone());
+        paste_record(ui, clip, format);
+        Some(())
     });
-    if let Some(id) = id {
-        ui.selected.set(id.clone());
-        paste_record(ui, id);
-    } else {
+    if handled.is_none() {
         ui.notice
             .set("没有可粘贴的记录，请等待搜索完成或重新选择。".into());
     }
 }
 
-pub(super) fn paste_record(ui: Ui, id: String) {
+pub(super) fn paste_record(ui: &Ui, clip: &Clip, format: WriteFormat) {
     if is_desktop() {
+        if format == WriteFormat::PlainText && clip.text.is_empty() {
+            ui.notice.set("这条记录没有可粘贴的纯文本。".into());
+            return;
+        }
         native::main_window().hide();
-        ui.send(Command::Paste(id));
+        ui.send(Command::Paste(clip.id.clone(), format));
     }
 }
 
-fn paste_target(clips: &[Clip], selected: &str, index: Option<usize>) -> Option<String> {
-    let clip = match index {
+fn paste_target<'a>(clips: &'a [Clip], selected: &str, index: Option<usize>) -> Option<&'a Clip> {
+    match index {
         Some(index) => clips.get(index),
         None if selected.is_empty() => clips.first(),
         None => clips.iter().find(|clip| clip.id == selected),
-    };
-    clip.map(|clip| clip.id.clone())
+    }
 }
 
 pub(super) fn next(ui: Ui) {
@@ -429,7 +429,7 @@ pub(super) fn next(ui: Ui) {
             q.remove(0);
         });
         native::main_window().hide();
-        ui.send(Command::Paste(clip.id));
+        ui.send(Command::Paste(clip.id, WriteFormat::Original));
     } else {
         ui.notice.set("粘贴队列已经用完。".into());
     }
@@ -514,11 +514,8 @@ mod quick_paste_tests {
     #[test]
     fn deleted_selection_does_not_silently_paste_another_record() {
         let clips = [Clip::text("test", "first"), Clip::text("test", "second")];
-        assert_eq!(paste_target(&clips, "", None), Some(clips[0].id.clone()));
-        assert_eq!(
-            paste_target(&clips, &clips[1].id, None),
-            Some(clips[1].id.clone())
-        );
+        assert_eq!(paste_target(&clips, "", None), Some(&clips[0]));
+        assert_eq!(paste_target(&clips, &clips[1].id, None), Some(&clips[1]));
         assert_eq!(paste_target(&clips, "deleted", None), None);
         assert_eq!(paste_target(&clips, "", Some(9)), None);
         assert_eq!(paste_target(&[], "", None), None);

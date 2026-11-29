@@ -646,6 +646,44 @@ impl Store {
     pub fn capture(&self, clip: Clip, device: &str) -> Result<Clip> {
         let hash = clip.content_hash();
         let tx = write_transaction(&self.conn)?;
+        let captured = self.capture_record(clip, device, hash)?;
+        tx.commit()?;
+        Ok(captured)
+    }
+
+    /// Records a change observed by the local clipboard poller. An empty clipboard resets it.
+    ///
+    /// Returns the captured record once per change, including across restarts.
+    /// The observation is local metadata and never enters a backup or the sync log.
+    ///
+    /// # Errors
+    /// Returns a storage error if the observation and its record could not be committed.
+    pub fn observe_clipboard(&self, clip: Option<Clip>, device: &str) -> Result<Option<Clip>> {
+        const LAST_HASH: &str = "clipboard.last_observed_hash";
+        let hash = clip.as_ref().map(Clip::content_hash);
+        if self.value(LAST_HASH)? == hash {
+            return Ok(None);
+        }
+        let tx = write_transaction(&self.conn)?;
+        // Another worker can observe the same change while we wait for the write lock.
+        if self.value(LAST_HASH)? == hash {
+            return Ok(None);
+        }
+        let captured = if let Some((clip, hash)) = clip.zip(hash) {
+            self.set_value(LAST_HASH, &hash)?;
+            let saved = self.capture_record(clip, device, hash)?;
+            self.authorize_local_files(&saved)?;
+            Some(saved)
+        } else {
+            self.conn
+                .execute("DELETE FROM metadata WHERE key=?1", [LAST_HASH])?;
+            None
+        };
+        tx.commit()?;
+        Ok(captured)
+    }
+
+    fn capture_record(&self, clip: Clip, device: &str, hash: String) -> Result<Clip> {
         let existing: Option<String> = self
             .conn
             .query_row(
@@ -654,12 +692,10 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        let captured = match existing {
-            Some(raw) => self.load(&raw)?,
-            None => self.save_local_record(clip, device, Some(hash))?,
-        };
-        tx.commit()?;
-        Ok(captured)
+        match existing {
+            Some(raw) => self.load(&raw),
+            None => self.save_local_record(clip, device, Some(hash)),
+        }
     }
     /// Authorize recalling a file list observed through this machine's OS clipboard.
     /// This local capability is never replicated or included in backups.

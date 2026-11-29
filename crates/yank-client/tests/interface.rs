@@ -700,6 +700,35 @@ fn headless_phone_opens_existing_smart_lists_and_boards() -> Result<(), String> 
 }
 
 #[test]
+fn saved_search_can_be_refined_and_saved_under_a_new_name() -> Result<(), String> {
+    let mut fixture = Fixture::start(1180.0, true, clips())?;
+    let app = &mut fixture.app;
+    let search = "搜索文字、标题或收藏板";
+    app.press("Alpha 智能列表")?;
+    wait_input(app, search, "alpha")?;
+    replace_input(app, search, "beta")?;
+    app.wait_for("Beta clip")?;
+    app.wait_for_gone("Alpha clip", Duration::from_secs(3))?;
+    app.wait_for("⌃1")?;
+    app.press("保存筛选为智能列表")?;
+    app.type_text("列表名称", "Beta search")?;
+    app.press("保存智能列表")?;
+    app.wait_for("Beta search")?;
+    let views = fixture.store.views().map_err(|error| error.to_string())?;
+    assert!(
+        views
+            .iter()
+            .any(|view| view.name == "Beta search" && view.query == "beta")
+    );
+    assert!(
+        views
+            .iter()
+            .any(|view| view.id == "alpha" && view.query == "alpha")
+    );
+    Ok(())
+}
+
+#[test]
 fn changing_search_clears_hidden_bulk_selection() -> Result<(), String> {
     let mut fixture = Fixture::start(390.0, false, clips())?;
     let app = &mut fixture.app;

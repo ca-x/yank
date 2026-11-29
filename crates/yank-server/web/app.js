@@ -65,7 +65,7 @@ function clearSession() {
   $("#mobile-view").value="all"; $("#page-description").hidden=false; $("#library-view").hidden=false; $("#accounts-view").hidden=true; $("#devices-view").hidden=true;
   $("#accounts-nav").hidden=true; $("#accounts").replaceChildren(); $("#devices").replaceChildren();
   setText($("#connection-status"),msg("status.signedOut")); $("#connection-dot").classList.remove("online");
-  setText($("#connect-top"),msg("connect")); setText($("#breadcrumb"),labels.all);
+  setText($("#connect-label"),msg("connect")); setText($("#breadcrumb"),labels.all);
   setText($("#page-title"),msg("library.title"));
   setText($("#nav-count"),"—"); setText($("#pin-count"),"—"); $("#refresh").disabled=false; $("#more").disabled=false;
   document.querySelectorAll("[data-view]").forEach(n=>{const active=n.dataset.view==="all";n.classList.toggle("selected",active);if(active)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");});
@@ -124,7 +124,19 @@ function render(){
     checkbox.dataset.recordTitle=clip.description;
     checkbox.onchange=()=>{if(checkbox.checked)checkedClips.add(clip.id);else checkedClips.delete(clip.id);renderSelection();};
     const checkTarget=node("label","row-check");checkTarget.append(checkbox);
-    row.append(checkTarget,item);wrap.append(row);
+    row.append(checkTarget,item);
+    if(clip.text){
+      const button=node("button","quiet row-copy");
+      button.dataset.copyId=clip.id;
+      button.dataset.i18nTitle="copy";
+      button.setAttribute("title",t("copy"));
+      const icon=node("img","kubai-icon");
+      icon.setAttribute("src","/icons/copy.svg");icon.setAttribute("alt","");
+      button.append(icon,node("span","sr-only",clip.description?msg("copy.record",{title:clip.description}):msg("copy")));
+      button.onclick=()=>copyText(clip);
+      row.append(button);
+    }
+    wrap.append(row);
   }
   renderSelection();
   const hasRecords=clips.length>0;
@@ -190,6 +202,7 @@ async function refresh(append=false, updateCounts=true) {
       const data=await api(`/api/clips?q=${query}&filter=${encodeURIComponent(view)}&offset=${offset}`,{signal});
       if(gen!==generation)return;
       const focusId=document.activeElement?.dataset.id;
+      const copyId=document.activeElement?.dataset.copyId;
       $("#library-layout").inert=false;
       more=data.length===100;
       clips=append?[...clips,...data]:data;
@@ -199,6 +212,7 @@ async function refresh(append=false, updateCounts=true) {
       render();
       const nextId=fromMore&&(!document.activeElement||document.activeElement===document.body||document.activeElement===$("#more"))?data[0]?.id:focusId;
       if(nextId)document.querySelector(`.clip-row[data-id="${CSS.escape(nextId)}"]`)?.focus();
+      else if(copyId)document.querySelector(`.row-copy[data-copy-id="${CSS.escape(copyId)}"]`)?.focus();
       if(updateCounts||countsNeeded){
         const stats=await api("/api/stats",{signal});
         if(gen!==generation)return;
@@ -210,7 +224,7 @@ async function refresh(append=false, updateCounts=true) {
     if(gen!==generation||!currentUser)return;
     setText($("#connection-status"),msg("status.signedIn",{username:currentUser.username}));
     $("#connection-dot").classList.add("online");
-    setText($("#connect-top"),msg("settings.connected"));
+    setText($("#connect-label"),msg("settings.connected"));
   }catch(error){
     if(gen!==generation||error.name==="AbortError")return;
     if(error.localized?.key==="auth.error"){
@@ -295,8 +309,12 @@ function closeDetail() {
   listPosition=null;
 }
 $("#close-detail").onclick=closeDetail;
-async function copy(){if(!selected?.text)return;try{await navigator.clipboard.writeText(selected.text);notify(msg("copy.done"));}catch{notify(msg("copy.error"));}}
-$("#copy").onclick=copy;
+async function copyText(clip){
+  if(!clip?.text)return;
+  try{await navigator.clipboard.writeText(clip.text);notify(msg("copy.done"));}
+  catch{notify(msg("copy.error"));}
+}
+$("#copy").onclick=()=>copyText(selected);
 async function mutation(path,method){
   if(!selected||busy)return;
   const owner=currentUser?.id,id=selected.id;
@@ -356,21 +374,29 @@ document.addEventListener("pointerdown",()=>{document.documentElement.dataset.po
 document.addEventListener("keydown",event=>{
   delete document.documentElement.dataset.pointer;
   if(!token||$("#library-layout").inert||$("#library-view").hidden||$("#settings").open||$("#password-dialog").open||event.isComposing||event.ctrlKey||event.metaKey||event.altKey)return;
+  const search=event.target===$("#search");
+  if(search&&event.key==="Escape")return;
   if(event.key==="Escape"&&selected){closeDetail();return;}
-  if(event.target.closest("input,textarea,select"))return;
+  if(!search&&event.target.closest("input,textarea,select"))return;
   if(event.key==="/"){
+    if(search)return;
     event.preventDefault();
     if(selected&&matchMedia("(max-width:900px)").matches)closeDetail();
     $("#search").focus();return;
   }
+  if(event.shiftKey)return;
   const interactive=event.target.closest("button,a,[role=button]");
   if(interactive&&!interactive.classList.contains("clip-row"))return;
-  if(event.key==="Enter"&&interactive){
-    event.preventDefault();select(interactive.dataset.id);copy();return;
+  if(event.key==="Enter"&&(search||interactive)){
+    const clip=search?clips[0]:clips.find(clip=>clip.id===interactive.dataset.id);
+    if(!clip)return;
+    event.preventDefault();
+    if(!search||!clip.text)select(clip.id);
+    copyText(clip);return;
   }
   if(!["ArrowDown","ArrowUp"].includes(event.key)||!clips.length)return;
   event.preventDefault();
-  const current=clips.findIndex(clip=>clip.id===(interactive?.dataset.id||selected?.id));
+  const current=search?-1:clips.findIndex(clip=>clip.id===(interactive?.dataset.id||selected?.id));
   const index=Math.max(0,Math.min(clips.length-1,current+(event.key==="ArrowDown"?1:-1)));
   const id=clips[index].id;
   // In the single-pane layout, arrows move through the list and Enter copies.
