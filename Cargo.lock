@@ -8666,7 +8666,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yank-client"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "active-win-pos-rs",
  "anyhow",
@@ -8688,6 +8688,7 @@ dependencies = [
  "nsh-platform-windows",
  "nsh-testing",
  "nsh-updater",
+ "objc2-core-graphics",
  "rand 0.9.4",
  "regex",
  "reqwest 0.12.28",
@@ -8697,13 +8698,15 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
+ "windows-sys 0.61.2",
+ "x11rb",
  "yank-core",
  "yank-ditto",
 ]
 
 [[package]]
 name = "yank-core"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "chrono",
  "hex",
@@ -8720,7 +8723,7 @@ dependencies = [
 
 [[package]]
 name = "yank-ditto"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "aes",
  "anyhow",
@@ -8734,14 +8737,14 @@ dependencies = [
 
 [[package]]
 name = "yank-proto"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "prost",
 ]
 
 [[package]]
 name = "yank-server"
-version = "0.3.5"
+version = "0.3.6"
 dependencies = [
  "anyhow",
  "argon2",

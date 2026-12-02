@@ -909,19 +909,33 @@ pub(crate) fn can_simulate_paste() -> bool {
 fn paste() -> anyhow::Result<()> {
     use enigo::{Direction, Enigo, Key, Keyboard};
     let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-        let active = active_win_pos_rs::get_active_window()
-            .map_err(|_| anyhow::anyhow!("无法确认粘贴目标；内容已复制，请手动粘贴"))?;
+    let target = loop {
+        let active = active_paste_window()?;
         if active.process_id != u64::from(std::process::id()) && active.process_id != 0 {
-            break;
+            break active;
         }
         anyhow::ensure!(
             Instant::now() < deadline,
             "目标窗口尚未恢复焦点；内容已复制，请手动粘贴"
         );
         std::thread::sleep(Duration::from_millis(20));
+    };
+    // The shortcut fires on key-down. Physical modifiers still held by the
+    // user would turn the synthetic paste into a different shortcut.
+    let modifiers_held = paste_modifiers()?;
+    let release_deadline = Instant::now() + Duration::from_secs(2);
+    while modifiers_held()? {
+        anyhow::ensure!(
+            Instant::now() < release_deadline,
+            "快捷键仍按住；内容已复制，请松开按键后手动粘贴"
+        );
+        std::thread::sleep(Duration::from_millis(15));
     }
     let mut enigo = Enigo::new(&enigo::Settings::default())?;
+    anyhow::ensure!(
+        active_paste_window()? == target,
+        "粘贴目标已改变；内容已复制，请手动粘贴"
+    );
     let modifier = if cfg!(target_os = "macos") {
         Key::Meta
     } else {
@@ -934,6 +948,66 @@ fn paste() -> anyhow::Result<()> {
     released?;
     Ok(())
 }
+
+#[cfg(not(target_os = "android"))]
+fn active_paste_window() -> anyhow::Result<active_win_pos_rs::ActiveWindow> {
+    active_win_pos_rs::get_active_window()
+        .map_err(|_| anyhow::anyhow!("无法确认粘贴目标；内容已复制，请手动粘贴"))
+}
+
+#[cfg(target_os = "linux")]
+fn paste_modifiers() -> anyhow::Result<impl Fn() -> anyhow::Result<bool>> {
+    use x11rb::{
+        connection::Connection,
+        protocol::xproto::{ConnectionExt, KeyButMask},
+    };
+    let (connection, screen) = x11rb::connect(None)?;
+    let root = connection.setup().roots[screen].root;
+    let modifiers = KeyButMask::SHIFT | KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4;
+    Ok(move || {
+        let mask = connection.query_pointer(root)?.reply()?.mask;
+        Ok(u16::from(mask & modifiers) != 0)
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn paste_modifiers() -> anyhow::Result<impl Fn() -> anyhow::Result<bool>> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    };
+    Ok(|| {
+        Ok([VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+            .iter()
+            // GetAsyncKeyState's sign bit reports the current down state.
+            .any(|&key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0))
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn paste_modifiers() -> anyhow::Result<impl Fn() -> anyhow::Result<bool>> {
+    use objc2_core_graphics::{CGEventFlags, CGEventSourceFlagsState, CGEventSourceStateID};
+    Ok(|| {
+        let modifiers = CGEventFlags::MaskShift
+            | CGEventFlags::MaskControl
+            | CGEventFlags::MaskAlternate
+            | CGEventFlags::MaskCommand;
+        Ok(
+            CGEventSourceFlagsState(CGEventSourceStateID::CombinedSessionState)
+                .intersects(modifiers),
+        )
+    })
+}
+
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows"
+)))]
+fn paste_modifiers() -> anyhow::Result<impl Fn() -> anyhow::Result<bool>> {
+    Ok(|| Ok(false))
+}
+
 #[cfg(target_os = "android")]
 fn paste() -> anyhow::Result<()> {
     anyhow::bail!("Android 不允许模拟其他应用的粘贴操作")

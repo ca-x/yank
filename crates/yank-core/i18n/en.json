@@ -113,6 +113,8 @@
     "client.native.record_deleted_cannot_paste": "Record deleted; cannot paste",
     "client.native.wayland_input_authorization_could_not_be_verified_content_copied_use_your_paste_shortcut": "Wayland input authorization could not be verified; content copied, use your paste shortcut",
     "client.native.paste_target_could_not_be_verified_content_copied_paste_manually": "Paste target could not be verified; content copied, paste manually",
+    "client.native.paste_modifiers_are_still_held": "Shortcut keys are still held. Release them, then paste manually.",
+    "client.native.paste_target_changed": "The target window changed. The content is copied. Paste it manually.",
     "client.native.target_window_has_not_regained_focus_content_copied_paste_manually": "Target window has not regained focus; content copied, paste manually",
     "client.native.android_does_not_allow_simulating_paste_in_other_apps": "Android does not allow simulating paste in other apps",
     "client.native.image": "Image",

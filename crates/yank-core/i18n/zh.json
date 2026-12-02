@@ -113,6 +113,8 @@
     "client.native.record_deleted_cannot_paste": "记录已删除，无法粘贴",
     "client.native.wayland_input_authorization_could_not_be_verified_content_copied_use_your_paste_shortcut": "Wayland 当前无法确认全局输入授权；内容已复制，请按粘贴快捷键",
     "client.native.paste_target_could_not_be_verified_content_copied_paste_manually": "无法确认粘贴目标；内容已复制，请手动粘贴",
+    "client.native.paste_modifiers_are_still_held": "快捷键仍按住；内容已复制，请松开按键后手动粘贴",
+    "client.native.paste_target_changed": "粘贴目标已改变；内容已复制，请手动粘贴",
     "client.native.target_window_has_not_regained_focus_content_copied_paste_manually": "目标窗口尚未恢复焦点；内容已复制，请手动粘贴",
     "client.native.android_does_not_allow_simulating_paste_in_other_apps": "Android 不允许模拟其他应用的粘贴操作",
     "client.native.image": "图片",
