@@ -294,6 +294,7 @@ fn router(state: AppState) -> Router {
         .route("/api/clips", get(list))
         .route("/api/clips/{id}", delete(remove))
         .route("/api/clips/{id}/pin", post(pin))
+        .route("/api/clips/{id}/png", get(clip_png))
         .route("/api/export", get(export_library))
         .route("/api/sync/pull", get(pull))
         .route("/api/sync/push", post(push))
@@ -637,6 +638,33 @@ async fn list(
     Ok(Json(
         s.library(&u, move |db| db.list(&q.q, &q.filter, 100, q.offset))
             .await?,
+    ))
+}
+async fn clip_png(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    let user = auth(&headers, &state).await?;
+    let bytes = state
+        .library(&user, move |db| {
+            Ok(db.get(&id)?.filter(|clip| !clip.deleted).and_then(|clip| {
+                clip.formats.into_iter().find_map(|format| {
+                    (format.mime.as_deref() == Some("image/png")
+                        && format.data.starts_with(b"\x89PNG\r\n\x1a\n"))
+                    .then_some(format.data)
+                })
+            }))
+        })
+        .await?
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Image unavailable".into()))?;
+    Ok((
+        [
+            ("content-type", "image/png"),
+            ("cache-control", "private, no-store"),
+            ("x-content-type-options", "nosniff"),
+        ],
+        bytes,
     ))
 }
 async fn pull(
@@ -1420,6 +1448,84 @@ mod tests {
         state.storage = false;
         assert_eq!(
             call(state, "GET", "/api/export", Some(&admin.token), Vec::new())
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+    }
+
+    #[tokio::test]
+    async fn png_preview_only_returns_a_live_image_owned_by_the_active_account() {
+        let (_temp, mut state) = state();
+        let admin = login(&state, "admin", "test-password-42");
+        let other = other(&state);
+        let user = state
+            .accounts
+            .try_lock()
+            .unwrap()
+            .verify(&admin.token)
+            .unwrap()
+            .unwrap();
+        let png = b"\x89PNG\r\n\x1a\nfixture";
+        let (id, invalid) = state
+            .library(&user, |store| {
+                let save = |data: &[u8]| {
+                    store.save_local(
+                        Clip::from_formats(
+                            "test",
+                            "",
+                            vec![yank_core::ClipFormat {
+                                format: "image/png".into(),
+                                mime: Some("image/png".into()),
+                                data: data.into(),
+                            }],
+                        ),
+                        "test",
+                    )
+                };
+                Ok((save(png)?.id, save(b"not a PNG")?.id))
+            })
+            .await
+            .unwrap_or_else(|error| panic!("library setup failed: {}", error.1));
+        let path = format!("/api/clips/{id}/png");
+        for (token, status) in [
+            (None, StatusCode::UNAUTHORIZED),
+            (Some(other.token.as_str()), StatusCode::NOT_FOUND),
+            (Some(admin.token.as_str()), StatusCode::OK),
+        ] {
+            let (actual, body) = call(state.clone(), "GET", &path, token, Vec::new()).await;
+            assert_eq!(actual, status);
+            if status == StatusCode::OK {
+                assert_eq!(body, png);
+            }
+        }
+        assert_eq!(
+            call(
+                state.clone(),
+                "GET",
+                &format!("/api/clips/{invalid}/png"),
+                Some(&admin.token),
+                Vec::new()
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        state
+            .library(&user, move |store| {
+                store.mutate(&id, "test", |clip| clip.deleted = true)
+            })
+            .await
+            .unwrap_or_else(|error| panic!("library delete failed: {}", error.1));
+        assert_eq!(
+            call(state.clone(), "GET", &path, Some(&admin.token), Vec::new())
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        state.storage = false;
+        assert_eq!(
+            call(state, "GET", &path, Some(&admin.token), Vec::new())
                 .await
                 .0,
             StatusCode::FORBIDDEN

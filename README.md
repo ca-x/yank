@@ -38,7 +38,7 @@ Android 采用前台手动捕获和复制，不承诺后台读取其他应用剪
 
 深色与窄屏示例：[原生客户端](docs/screenshots/native-history-dark.png) · [管理页](docs/screenshots/server-history-dark.png) · [手机宽度](docs/screenshots/server-mobile-dark.png)。
 
-管理页可在列表中直接复制文字。搜索后按 Enter 复制首条结果，或用方向键选中其他记录再按 Enter。支持批量选择/删除，导出当前加载页或全部账号记录。全量导出使用一致读快照，包含有效记录、完整格式内容与智能列表；不是包含删除日志的数据库镜像。窄屏也可筛选内容类型，关闭预览后回到原记录。
+管理页可在列表中直接复制文字。搜索后按 Enter 复制首条结果，或用方向键选中其他记录再按 Enter。列表中的 Space 打开详情。支持批量选择/删除，导出当前加载页或全部账号记录。全量导出使用一致读快照，包含有效记录、完整格式内容与智能列表；不是包含删除日志的数据库镜像。窄屏也可筛选内容类型，关闭预览后回到原记录。浏览器拦截自动复制时会弹出可选中的文字。已上传的 PNG 支持预览和下载，支持图片剪贴板的浏览器可直接复制。
 
 ## 自托管
 
@@ -60,7 +60,7 @@ docker run --rm \
   -e YANK_PUBLIC_URL=https://yank.example.com \
   -e YANK_RELAY_URL=https://relay.example.com \
   -e YANK_COOKIE_SECURE=true \
-  -v yank-data:/data ghcr.io/ca-x/yank:0.3.3
+  -v yank-data:/data ghcr.io/ca-x/yank:0.3.4
 ```
 
 公网部署为 API 和中继配置反向代理/TLS，`YANK_RELAY_URL` 必须是客户端可达的地址。API 默认 7219/tcp，中继默认 7220/tcp。自动 NAT 地址发现可配置 `YANK_TLS_CERT`、`YANK_TLS_KEY`、`YANK_QUIC_BIND`（默认 7842/udp），并按需发布该 UDP 端口。`YANK_STORAGE_DISABLED=true` 只禁用持久化 API，不影响账号发现与中继。

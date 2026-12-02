@@ -8666,7 +8666,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yank-client"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "active-win-pos-rs",
  "anyhow",
@@ -8703,7 +8703,7 @@ dependencies = [
 
 [[package]]
 name = "yank-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "chrono",
  "hex",
@@ -8720,7 +8720,7 @@ dependencies = [
 
 [[package]]
 name = "yank-ditto"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aes",
  "anyhow",
@@ -8734,14 +8734,14 @@ dependencies = [
 
 [[package]]
 name = "yank-proto"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "prost",
 ]
 
 [[package]]
 name = "yank-server"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "anyhow",
  "argon2",

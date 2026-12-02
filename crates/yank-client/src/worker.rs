@@ -572,9 +572,14 @@ fn run(
                         // fast Enter never races selection hydration or pastes a stale edit.
                         let clip = saved_paste_clip(&store, &id)?;
                         write_history_clip(clipboard.as_ref(), &store, &clip, format)?;
-                        paste()?;
-                        state.status("已发送粘贴按键");
-                        completed_notice = Some("已发送粘贴按键".to_owned());
+                        let message = if can_simulate_paste() {
+                            paste()?;
+                            "已发送粘贴按键"
+                        } else {
+                            "已复制，请切回原应用手动粘贴"
+                        };
+                        state.status(message);
+                        completed_notice = Some(message.to_owned());
                         copied_id = Some(clip.id.clone());
                     }
                     Command::CopySaved(id) => {
@@ -895,14 +900,14 @@ fn write_history_clip(
     Ok(())
 }
 
+pub(crate) fn can_simulate_paste() -> bool {
+    !cfg!(target_os = "android")
+        && (!cfg!(target_os = "linux") || std::env::var_os("WAYLAND_DISPLAY").is_none())
+}
+
 #[cfg(not(target_os = "android"))]
 fn paste() -> anyhow::Result<()> {
     use enigo::{Direction, Enigo, Key, Keyboard};
-    #[cfg(target_os = "linux")]
-    anyhow::ensure!(
-        std::env::var_os("WAYLAND_DISPLAY").is_none(),
-        "Wayland 当前无法确认全局输入授权；内容已复制，请按粘贴快捷键"
-    );
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
         let active = active_win_pos_rs::get_active_window()

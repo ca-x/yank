@@ -3,7 +3,7 @@ use super::{
     Ui, WriteFormat,
     controls::{action, hint, surface},
 };
-use crate::worker::Command;
+use crate::worker::{Command, can_simulate_paste};
 use base64::Engine;
 use nsh_base::theme;
 use nsh_core::{
@@ -131,19 +131,6 @@ pub(super) fn install(ui: Ui) {
             state.clone(),
         );
     });
-    let preview = ui.clone();
-    on_key_with(
-        "space",
-        KeyOptions {
-            when: nsh_core::keymap::When::NotEditing,
-            ..Default::default()
-        },
-        move |_| {
-            if preview.page.get() == "history" {
-                preview.page.set("preview".into());
-            }
-        },
-    );
 }
 
 fn finish_close(behavior: CloseBehavior) {
@@ -392,8 +379,10 @@ pub(super) fn paste_selected(ui: &Ui, index: Option<usize>, format: WriteFormat)
         let snapshot = snapshot?;
         let selected = ui.selected.get();
         let clip = paste_target(&snapshot.clips, &selected, index)?;
-        ui.selected.set(clip.id.clone());
         paste_record(ui, clip, format);
+        if !can_simulate_paste() {
+            ui.inspect(clip.id.clone());
+        }
         Some(())
     });
     if handled.is_none() {
@@ -408,7 +397,9 @@ pub(super) fn paste_record(ui: &Ui, clip: &Clip, format: WriteFormat) {
             ui.notice.set("这条记录没有可粘贴的纯文本。".into());
             return;
         }
-        native::main_window().hide();
+        if can_simulate_paste() {
+            native::main_window().hide();
+        }
         ui.send(Command::Paste(clip.id.clone(), format));
     }
 }
@@ -428,15 +419,14 @@ pub(super) fn next(ui: Ui) {
         ui.queue.update(|q| {
             q.remove(0);
         });
-        native::main_window().hide();
-        ui.send(Command::Paste(clip.id, WriteFormat::Original));
+        paste_record(&ui, &clip, WriteFormat::Original);
     } else {
         ui.notice.set("粘贴队列已经用完。".into());
     }
 }
 pub(super) fn floating(ui: Ui, clip: Clip) {
     if !is_desktop() {
-        ui.page.set("preview".into());
+        ui.open_preview();
         return;
     }
     let id = format!("floating:{}", clip.id);

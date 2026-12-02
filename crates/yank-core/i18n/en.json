@@ -3,6 +3,7 @@
   "messages": {
     "client.detail.copy": "Copy",
     "client.detail.paste_plain": "Paste as plain text (Shift+Enter)",
+    "client.detail.copy_plain": "Copy as plain text (Shift+Enter)",
     "client.detail.no_plain_text": "This record has no plain text to paste.",
     "client.detail.unpin": "Unpin",
     "client.bulk.partial": "Deleted {0}; remaining records were not processed: {error}",
@@ -104,6 +105,7 @@
     "client.native.file_history_can_only_copy_paths_captured_on_this_device_copy_the_source_files_here_again": "File history can only copy paths captured on this device; copy the source files here again",
     "client.native.system_clipboard_unavailable": "System clipboard unavailable",
     "client.native.paste_keystroke_sent": "Paste keystroke sent",
+    "client.native.copied_paste_manually": "Copied. Switch back to your app and paste manually.",
     "client.native.copied_and_ready_to_use": "Copied and ready to use",
     "client.native.remote_record_received_select_it_in_the_app_to_copy": "Remote record received; select it in the app to copy",
     "client.native.automatic_update_incomplete_e": "Automatic update incomplete: {e}",

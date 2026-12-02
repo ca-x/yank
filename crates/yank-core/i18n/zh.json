@@ -3,6 +3,7 @@
   "messages": {
     "client.detail.copy": "复制",
     "client.detail.paste_plain": "粘贴为纯文本（Shift+Enter）",
+    "client.detail.copy_plain": "复制为纯文本（Shift+Enter）",
     "client.detail.no_plain_text": "这条记录没有可粘贴的纯文本。",
     "client.detail.unpin": "取消收藏",
     "client.bulk.partial": "已删除 {0} 条，其余未处理：{error}",
@@ -104,6 +105,7 @@
     "client.native.file_history_can_only_copy_paths_captured_on_this_device_copy_the_source_files_here_again": "文件历史仅能复制本机捕获的路径；请在本机重新复制源文件",
     "client.native.system_clipboard_unavailable": "系统剪贴板不可用",
     "client.native.paste_keystroke_sent": "已发送粘贴按键",
+    "client.native.copied_paste_manually": "已复制，请切回原应用手动粘贴",
     "client.native.copied_and_ready_to_use": "已复制，可以接着使用了",
     "client.native.remote_record_received_select_it_in_the_app_to_copy": "收到远端记录，可在前台选择复制",
     "client.native.automatic_update_incomplete_e": "自动更新未完成：{e}",

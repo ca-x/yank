@@ -1,5 +1,5 @@
 :root {
-  font: 14px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 87.5%/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color-scheme: light;
   --bg: #f1f4f1; --surface: #fff; --rail: #f8faf7; --code: #f3f5f2;
   --fg: #202b27; --muted: #53665c; --border: #ced9d1;
@@ -19,7 +19,7 @@
 }
 * { box-sizing: border-box }
 body { margin: 0; color: var(--fg); background: var(--bg) }
-button, a, input, select { font: inherit; color: inherit; -webkit-tap-highlight-color: transparent }
+button, a, input, select, textarea { font: inherit; color: inherit }
 button, select, .row-check, .checkbox { cursor: pointer }
 button:disabled { cursor: not-allowed; opacity: .55 }
 [hidden] { display: none !important }
@@ -29,13 +29,14 @@ h1, h2, h3, p, pre, dl, dd { margin: 0 }
 h1 { font-size: clamp(24px, 2.5vw, 34px); line-height: 1.2; font-weight: 650; letter-spacing: -.035em }
 h2 { font-size: 18px; line-height: 1.35; font-weight: 620 }
 h3 { font-size: 16px; font-weight: 600 }
-.muted, small { font-size: 12px; color: var(--muted) }
+.muted, small { font-size: .93rem; color: var(--muted) }
 .kubai-icon { display: block; width: 24px; height: 24px; flex-shrink: 0; object-fit: contain }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 .button, .quiet, .nav-item { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 7px }
 .button, .quiet { min-height: 40px; justify-content: center; font-size: 13px; line-height: 1.35 }
 .button { padding: 9px 14px; font-weight: 600; background: var(--primary); color: var(--on-primary); box-shadow: 0 1px 2px #102a1c1c }
 .button.secondary { color: var(--fg); background: var(--surface); border: 1px solid var(--border) }
+.button.destructive { color: var(--surface); background: var(--danger) }
 .button.danger, .quiet.danger { color: var(--danger); background: transparent; box-shadow: none }
 .quiet { padding: 8px 10px; background: transparent; color: var(--muted) }
 .button .kubai-icon { width: 18px; height: 18px }
@@ -51,22 +52,17 @@ button:active:enabled { filter: brightness(.93) }
 }
 .shell { display: grid; grid-template-columns: clamp(200px, 17vw, 248px) minmax(0, 1fr); min-height: 100dvh }
 .sidebar { position: sticky; top: 0; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; padding: 24px 16px 16px; background: var(--rail); border-right: 1px solid var(--border) }
-.brand { display: flex; align-items: center; gap: 12px; padding: 0 10px; font-size: 26px; font-weight: 700; letter-spacing: -1px }
+.brand { display: flex; align-items: center; gap: 12px; padding: 0 10px; margin-bottom: 26px; font-size: 26px; font-weight: 700; letter-spacing: -1px }
 .brandmark img { display: block; width: 36px; height: 40px; object-fit: contain }
-.brand-sub { display: block; font-size: 9px; letter-spacing: .09em; font-weight: 600; color: var(--muted) }
-.workspace { display: flex; align-items: center; gap: 8px; padding: 14px 8px; margin: 20px 0; border-block: 1px solid var(--border); font-size: 13px }
-.workspace small, .privacy-note small { display: block; margin-top: 2px; font-size: 11px }
-.badge { margin-left: auto; font-size: 9px; letter-spacing: .06em; color: var(--muted) }
-.dot, .server-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0 }
-.online, .server-dot { background: var(--primary) }
-.section-label { margin: 0 10px 6px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .07em }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0 }
+.online { background: var(--primary) }
+.section-label { margin: 0 10px 6px; color: var(--muted); font-size: .93rem; font-weight: 600 }
 .formats-label { margin-top: 24px }
 .nav-item { width: 100%; min-height: 42px; background: none; padding: 8px 10px; gap: 10px; text-align: left; font-size: 13px; color: var(--fg) }
 .nav-item.selected { background: var(--selection); color: var(--primary); font-weight: 650; box-shadow: inset 3px 0 var(--primary) }
 .nav-item .count, #connection-dot { margin-left: auto }
 .count { font-size: 12px; font-variant-numeric: tabular-nums }
 .sidebar-bottom { margin-top: auto; padding-top: 20px }
-.privacy-note { display: flex; align-items: center; gap: 10px; padding: 12px 10px; font-size: 12px; color: var(--primary) }
 .topbar { min-height: 64px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px var(--gutter); border-bottom: 1px solid var(--border); background: var(--rail); font-size: 12px }
 .crumb { color: var(--muted); margin-inline: 8px }
 .top-actions, .language-control, .appearance-switch { display: flex; align-items: center }
@@ -81,9 +77,13 @@ select { min-height: 40px; border: 1px solid var(--border); border-radius: 7px; 
 .page-heading p { color: var(--muted); margin-top: 6px }
 #refresh { flex-shrink: 0 }
 .library-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 16px }
-.search { display: flex; align-items: center; gap: 8px; flex: 1 1 180px; max-width: 440px; min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted) }
+.search { display: flex; align-items: center; gap: 8px; flex: 1 1 230px; max-width: 480px; min-height: 44px; padding-inline: 12px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted) }
 .search:focus-within { outline: 2px solid var(--primary); outline-offset: 2px }
-.search input { width: 100%; flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: var(--fg) }
+.search input { width: 100%; flex: 1; min-width: 0; min-height: 42px; border: 0; outline: none; background: transparent; color: var(--fg) }
+.search input::-webkit-search-cancel-button { appearance: none }
+.search kbd { margin-inline-end: 7px }
+.search:has(#clear-search:not([hidden])) kbd { display: none }
+#clear-search { min-height: 36px; flex-shrink: 0 }
 kbd { font: 11px/1.5 ui-monospace, monospace; border: 1px solid var(--border); border-radius: 4px; background: var(--surface); padding: 1px 4px }
 #result-count { margin: 0 auto 0 6px; font-variant-numeric: tabular-nums }
 .mobile-filter { display: none }
@@ -102,6 +102,7 @@ kbd { font: 11px/1.5 ui-monospace, monospace; border: 1px solid var(--border); b
 .selectable-row { display: flex; align-items: stretch; padding-inline: 4px; border-bottom: 1px solid var(--border) }
 .selectable-row:last-child { border-bottom: 0; margin-bottom: 4px }
 .row-copy { flex: 0 0 44px; align-self: center; height: 44px; padding: 0 }
+.selectable-row:not(:has(.row-copy))::after { content: ""; flex: 0 0 44px }
 .row-copy .kubai-icon { width: 20px; height: 20px }
 @media (hover: hover) and (pointer: fine) {
   .selectable-row:not(:hover):not(:focus-within) .row-copy { opacity: 0 }
@@ -119,7 +120,7 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .clip-time { font-variant-numeric: tabular-nums }
 .pin-marker, .tag { display: inline-block; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 550; color: var(--primary); background: var(--selection) }
 .pin-marker { flex-shrink: 0 }
-.inspector { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; padding: 0 18px 18px }
+.inspector { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; padding: 0 18px 18px; overscroll-behavior: contain }
 .inspector-heading { padding: 0; margin-bottom: 16px }
 .detail-empty, .empty { text-align: center; color: var(--muted) }
 .detail-empty { padding: 58px 4px 64px; line-height: 1.8 }
@@ -128,18 +129,19 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .empty-mark { display: grid; place-content: center; width: 52px; height: 52px; background: var(--selection); border-radius: 12px; margin: 0 auto 18px }
 .empty-mark img { width: 32px; height: 32px }
 .empty p { max-width: 45ch; margin: 8px auto 20px }
+#detail-image { display: block; width: auto; max-width: 100%; max-height: 44vh; object-fit: contain; margin-inline: auto }
+#detail-image:not([hidden]) + p + pre:not([hidden]) { margin-top: 8px }
 #detail h2 { overflow-wrap: anywhere; margin: 10px 0 14px }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--code); border-radius: 7px; padding: 12px; max-height: 34vh; overflow: auto; font: 13px/1.6 ui-monospace, monospace }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: baseline; gap: 8px 14px; padding: 18px 0; font-size: 12px }
 dt { color: var(--muted) }
 dd { overflow-wrap: anywhere }
 .detail-actions, .account-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
-.detail-actions { border-top: 1px solid var(--border); padding-top: 12px }
-.detail-actions .button:first-child { flex-basis: 100% }
+.detail-actions { padding-top: 12px }
+#copy { flex-basis: 100% }
 .detail-actions .button:last-child { margin-left: auto }
 .load-more { display: flex; margin: 16px auto }
-.library-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 11px; color: var(--muted); padding-top: 16px }
-.library-footer .dot { margin-right: 4px }
+.library-footer { font-size: .93rem; color: var(--muted); padding-top: 16px }
 .info-banner { display: flex; align-items: flex-start; gap: 12px; background: var(--selection); border-radius: 10px; padding: 16px 20px }
 .info-banner p { max-width: 72ch; margin-top: 4px; color: var(--muted); font-size: 13px }
 .device-header { margin: 24px 0 12px }
@@ -152,44 +154,43 @@ dd { overflow-wrap: anywhere }
 .account-form { max-width: 448px; margin-top: 24px }
 .account-form h2 { margin-bottom: 16px }
 dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; border: 1px solid var(--border); border-radius: 14px; padding: clamp(16px, 3vw, 26px); color: var(--fg); background: var(--surface); box-shadow: var(--raised-shadow) }
-dialog::backdrop { background: #0d191399 }
+dialog:modal { overscroll-behavior: contain }
+dialog::backdrop { background: #0d191399; overflow: hidden; overscroll-behavior: contain }
 .dialog-heading { flex-wrap: wrap; gap: 8px }
 .dialog-heading h2, .dialog-heading > div { flex: 1; min-width: 100px; overflow-wrap: anywhere }
 .dialog-heading .quiet { flex-shrink: 0 }
-.dialog-heading + p, #settings-description { margin: 14px 0 18px; font-size: 13px }
-label:not(.checkbox, .row-check, .language-control, .search, .mobile-filter) { display: block; font-size: 13px; font-weight: 550 }
+.dialog-heading + p, #settings-description, #confirm-delete-message { margin: 14px 0 18px; font-size: 13px }
+label:not(.checkbox, .row-check, .language-control, .mobile-filter, .sr-only) { display: block; font-size: 13px; font-weight: 550 }
 form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px; margin: 6px 0 14px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 7px; background: var(--code) }
+#copy-manual-value { display: block; width: 100%; min-height: 88px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--code); font-size: 1rem; resize: vertical }
 #replacement-password, #new-password { margin-bottom: 4px }
 .checkbox { display: flex; align-items: center; gap: 8px; padding-block: 6px; margin-block: 8px; min-height: 40px }
 .session-actions { margin-top: 16px; padding: 12px; border-radius: 7px; background: var(--code); overflow-wrap: anywhere }
 .session-actions .account-actions { margin-left: -8px }
 .dialog-footer { justify-content: flex-end; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--border) }
-.dialog-footer span.muted { margin-right: auto }
 .error { color: var(--danger); font-size: 13px; margin-top: 10px }
-.error:empty { display: none }
-#toast { position: fixed; bottom: max(20px, env(safe-area-inset-bottom)); inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 32px); pointer-events: none; z-index: 5; border-radius: 8px; padding: 12px 18px; color: var(--surface); background: var(--fg); box-shadow: var(--raised-shadow); transition: opacity 150ms var(--ease-out) }
-#toast.closing { opacity: 0 }
-@starting-style { #toast { opacity: 0 } }
+.error:empty { margin: 0 }
+#toast { position: fixed; bottom: max(20px, env(safe-area-inset-bottom)); inset-inline: 0; margin-inline: auto; width: fit-content; max-width: calc(100vw - 32px); pointer-events: none; z-index: 5; border-radius: 8px; padding: 12px 18px; color: var(--surface); background: var(--fg); box-shadow: var(--raised-shadow); opacity: 0; transition: opacity 150ms var(--ease-out) }
+#toast.visible { opacity: 1 }
 @media (max-width: 1180px) {
-  #connection-status, .badge { display: none }
+  #connection-status { display: none }
   .library-layout { gap: 12px }
   .clip-row { gap: 8px }
 }
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .library-layout { grid-template-columns: minmax(0, 1fr) }
   .inspector { display: none; position: static; max-height: none }
   .inspector.open { display: block }
   .library-layout:has(.inspector.open) .history-panel,
   #library-view:has(.inspector.open) > .library-toolbar,
   .main-content:has(#library-view:not([hidden]) .inspector.open) #page-description { display: none }
-  .library-footer > span:last-child { display: none }
 }
 @media (max-width: 700px) {
   .shell { display: block }
   .sidebar { position: static; height: auto; overflow: visible; padding: 12px var(--gutter) 0; border: 0; background: var(--rail) }
-  .brand { font-size: 22px; padding: 0; gap: 8px }
+  .brand { font-size: 22px; padding: 0; gap: 8px; margin: 0 }
   .brandmark img { width: 28px; height: 32px }
-  .brand-sub, .workspace, .section-label, .format-nav, .sidebar-bottom, .main-nav .count { display: none }
+  .section-label, .format-nav, .sidebar-bottom, .main-nav .count { display: none }
   .main-nav { display: flex; flex-wrap: wrap; column-gap: 4px; margin-top: 8px }
   .main-nav .nav-item { min-height: 44px; width: auto; font-size: 12px; padding: 7px 8px; border-radius: 6px; gap: 5px }
   .main-nav .kubai-icon { width: 20px; height: 20px }
@@ -204,29 +205,35 @@ form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px;
   .page-heading p { font-size: 13px }
   #refresh { width: 44px; padding: 8px }
   #refresh > span:first-child { display: none }
-  .library-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 6px }
-  .search { grid-column: span 2; max-width: none; min-width: 0; padding-inline: 10px }
+  .library-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 6px }
+  .search { grid-column: 1 / -1; max-width: none; min-width: 0; padding-inline: 10px 4px }
   .search kbd { display: none }
-  .mobile-filter { display: block }
-  #result-count { margin-left: 0 }
-  .mobile-filter select { width: 100% }
-  .library-toolbar .quiet { padding: 6px; font-size: 12px }
-  form input:not([type=checkbox]), .search input { font-size: 16px }
+  .mobile-filter { display: block; min-width: 0 }
+  #result-count { grid-column: 1 / -1; grid-row: 3; margin: 0 }
+  .mobile-filter select { width: 100%; max-width: 12rem }
+  .library-toolbar .quiet { padding-inline: 8px }
+  form input:not([type=checkbox]), .search input, #copy-manual-value { font-size: max(16px, 1rem) }
   .button, .quiet, select, .nav-item, .appearance-switch .quiet { min-height: 44px }
   .appearance-switch .quiet { width: 44px }
   .row-check { width: 44px }
   .device-header { align-items: flex-start; flex-wrap: wrap }
+  .empty { padding-block: 36px }
 }
 @media (max-width: 480px) {
   .clip-row { grid-template-columns: 28px minmax(0, 1fr); gap: 2px 8px; padding: 10px 8px }
   .clip-kind { width: 28px; height: 28px; align-self: start }
   .clip-origin { grid-column: 2; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; text-align: left; font-size: 11px }
   .clip-body { min-width: 0 }
-  .origin-heading { display: none }
-  .dialog-footer span.muted { max-width: 45% }
+  .origin-heading, .selectable-row::after { display: none }
+}
+@media (pointer: coarse) {
+  .button, .quiet, select, .nav-item, .appearance-switch .quiet, #clear-search { min-height: 44px }
+  .row-check, .appearance-switch .quiet { min-width: 44px }
+  .library-footer, .search kbd { display: none }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-pointer] dialog[open] { transition: transform 200ms var(--ease-out), opacity 200ms var(--ease-out) }
   @starting-style { :root[data-pointer] dialog[open] { opacity: 0; transform: scale(.98) } }
 }
+@media (prefers-reduced-motion: reduce) { #toast { transition: none } }
 @media (prefers-contrast: more) { :root { --border: var(--fg) } }

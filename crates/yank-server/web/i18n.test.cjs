@@ -70,7 +70,8 @@ class Element {
   addEventListener(name, listener) {this["on" + name] = listener;}
   focus() {this.ownerDocument.activeElement = this;}
   showModal() {this.open = true;}
-  close() {this.open = false;}
+  close() {this.open = false;this.onclose?.();}
+  select() {this.selectionStart = 0;this.selectionEnd = this.value.length;}
   setCustomValidity(message) {this.validationMessage = message;}
   scrollIntoView() {}
   click() {return this.onclick?.();}
@@ -96,12 +97,13 @@ function documentFixture() {
   doc.documentElement = doc.querySelector("html");
   return doc;
 }
-function setup({saved, languages = ["en-US"], document = documentFixture(), fetch} = {}) {
+function setup({saved, compact = false, languages = ["en-US"], document = documentFixture(), fetch} = {}) {
   const values = new Map(saved === undefined ? [] : [["yank.language", saved]]);
   const storage = {getItem: key => values.get(key) ?? null, setItem: (key,value) => values.set(key,value), removeItem: key => values.delete(key)};
   const context = vm.createContext({document, navigator:{languages}, localStorage:storage, sessionStorage:storage,
     TextEncoder, AbortController, URL, Blob, CSS:{escape: value => value},
-    matchMedia: () => ({matches:false, addEventListener(){}}),
+    matchMedia: query => ({matches:compact && query === "(max-width:1080px)", addEventListener(){}}),
+    window:{scrollY:0,innerWidth:compact?390:1280,scrollTo(){}},
     setTimeout: () => 1, clearTimeout(){}, setInterval: () => 1, confirm: () => false,
     fetch: fetch || (async () => ({ok:false,status:401}))});
   vm.runInContext(source, context);
@@ -132,16 +134,18 @@ test("relative dates and calendar groups follow locale", () => {
 
 test("batch deletion stops at failure and clears selection on logout", async () => {
   const deleted=[];
-  const {run,context,document}=setup({fetch:async(path,options={})=>{
+  const {run,document}=setup({fetch:async(path,options={})=>{
     if(options.method==="DELETE") {
       deleted.push(path);return {ok:deleted.length<2,status:deleted.length<2?200:500,json:async()=>({})};
     }
     return {ok:false,status:401};
   }});
   run(app);await new Promise(resolve=>setImmediate(resolve));
-  context.confirm=()=>true;
   run('currentUser={id:"owner"};token="session";checkedClips.add("a");checkedClips.add("b");checkedClips.add("c");refresh=async()=>{};');
-  await document.querySelector("#delete-selected").onclick();
+  const action=document.querySelector("#delete-selected").onclick();
+  const dialog=document.querySelector("#confirm-delete");
+  dialog.returnValue="delete";dialog.close();
+  await action;
   assert.deepEqual(deleted,["/api/clips/a","/api/clips/b"]);
   assert.equal(run('checkedClips.has("a")'),false);
   assert.equal(run('checkedClips.has("b")&&checkedClips.has("c")'),true);
@@ -175,11 +179,11 @@ test("zh/en dictionaries have matching nonempty keys and interpolation placehold
 
 test("all static text and accessible attributes have dictionary bindings", () => {
   const {document,i18n} = setup();
-  const neutral = /^(?:yank|Yank|T|↗|▧|▤|—|\/|↻|◐|☀|☾|Enter|Esc)$/;
+  const neutral = /^(?:yank|Yank|T|↗|▧|▤|—|\/|↻|◐|☀|☾|Enter|Space|Esc)$/;
   function walk(el, bound = false) {
     bound ||= !!el.dataset.i18n;
     if (el.tagName === "#text" && el.textContent.trim() && !bound) assert.match(el.textContent.trim(), neutral, `Unbound text: ${el.textContent}`);
-    for (const attribute of ["aria-label","placeholder","title"]) {
+    for (const attribute of ["aria-label","placeholder","title","alt"]) {
       const value = el.getAttribute(attribute);
       if (value && value !== "Yank") assert.ok(el.getAttribute(`data-i18n-${attribute}`), `Unbound ${attribute}: ${value}`);
     }
@@ -195,7 +199,7 @@ test("all static text and accessible attributes have dictionary bindings", () =>
 
 test("dynamic strings use known keys and have no untranslated prose", () => {
   const {i18n} = setup();
-  const keys = [...app.matchAll(/(?:msg|t|uiError)\("([\w.]+)"/g)].map(m => m[1]);
+  const keys = [...app.matchAll(/\b(?:msg|t|uiError)\("([\w.]+)"/g)].map(m => m[1]);
   // Status-to-key mapping and conditional keys are also checked, including keys
   // that aren't the first argument of msg().
   keys.push(...[...app.matchAll(/"((?:request|auth|password|accounts|records)\.[\w]+)"/g)].map(m=>m[1]));
@@ -209,10 +213,10 @@ test("dynamic strings use known keys and have no untranslated prose", () => {
   const structural = new Set([
     "quiet row-copy", "sr-only", "kubai-icon", "/icons/copy.svg", "title",
     "nearest", "label", "clip-origin", "clip-source", "row-check", "empty-library", "account-actions", "pointerdown",
-    "closing", ".clip-time[data-timestamp]",
+    "visible", ".clip-time[data-timestamp]", "aria-busy", "compositionend", "input[data-check-id]", "\\u00a0", "image/png", "delete", "dialog", "href", "undefined",
     "[data-theme-choice]", "[data-record-title]", "day-heading", "selectable-row", "input", "checkbox", "type", "yank-backup.json", "pinned",
     "", " ", " selected", " · ", "—", "↗", "▤", "▧", "T", "use strict",
-    "(max-width:900px)", "(prefers-color-scheme: dark)", ".clip-row", "[data-view]",
+    "(max-width:1080px)", "(prefers-color-scheme: dark)", ".clip-row", "[data-view]",
     "button,a,[role=button]", "input,textarea,select", "/", "AbortError", "ArrowDown", "ArrowUp",
     "Content-Type", "DELETE", "Enter", "Escape", "POST", "application/json",
     "aria-current", "aria-label", "aria-pressed", "role", "listitem", "page",
@@ -225,7 +229,7 @@ test("dynamic strings use known keys and have no untranslated prose", () => {
     "open", "selected", "session", "start", "system", "theme.", "yank-page.json", "yank.appearance", "yank.token"
   ]);
   const quotedSource = app.replace(/`([^`]*?)`/g, (_, template) => {
-    assert.ok(template.startsWith("/api/") || template.startsWith(".clip-row[") || template.startsWith(".row-copy["), `Unkeyed template: ${template}`);
+    assert.ok(template.startsWith("/api/") || template.startsWith(".clip-row[") || template.startsWith(".row-copy[") || template.startsWith("input[data-check-id="), `Unkeyed template: ${template}`);
     return "";
   });
   for (const match of quotedSource.matchAll(/"([^"\n]*)"|'([^'\n]*)'/g)) {
@@ -439,4 +443,66 @@ test("row copy uses its own text, retains the open record and omits binary-only 
   assert.equal(buttons[0].textContent,"Copy text from “a”");
   i18n.setLanguage("zh");
   assert.equal(buttons[0].textContent,"复制“a”的文字");
+});
+
+test("copying a focused record on a narrow screen keeps the list open", () => {
+  const {run,context,document}=setup({compact:true});
+  const written=[];
+  context.navigator.clipboard={writeText:async text=>written.push(text)};
+  run(app);
+  run(`token="session";clips=[{id:"narrow",kind:"text",description:"Narrow",text:"clipboard text",formats:[],updated_at:0}];render();`);
+  const row=document.querySelector(".clip-row");
+  row.focus();
+  document.onkeydown({target:row,key:"Enter",preventDefault(){}});
+  assert.deepEqual(written,["clipboard text"]);
+  assert.equal(document.querySelector("#detail").hidden,true);
+  assert.equal(document.activeElement,row);
+  row.click();
+  assert.equal(document.activeElement,document.querySelector("#detail-title"));
+  document.querySelector("#close-detail").click();
+  assert.equal(document.activeElement,row);
+});
+
+test("clearing a query blocks copying old results until the response arrives", async () => {
+  let finish;
+  const {run,context,document}=setup({fetch:async path=>{
+    if(path.startsWith("/api/clips?"))return new Promise(resolve=>{finish=resolve;});
+    if(path==="/api/stats")return {ok:true,json:async()=>({clips:0,pinned:0})};
+    return {ok:false,status:401};
+  }});
+  const written=[];
+  context.navigator.clipboard={writeText:async text=>written.push(text)};
+  run(app);
+  const search=document.querySelector("#search");
+  search.value="old";
+  run(`token="session";clips=[{id:"old",kind:"text",description:"Old",text:"old result",formats:[],updated_at:0}];render();`);
+  search.oninput({isComposing:true});
+  assert.equal(document.querySelector("#library-layout").inert,undefined);
+  const pending=document.querySelector("#clear-search").click();
+  document.onkeydown({target:search,key:"Enter",preventDefault(){}});
+  assert.deepEqual(written,[]);
+  assert.equal(document.querySelector("#library-layout").inert,true);
+  finish({ok:true,json:async()=>[]});
+  await pending;
+  assert.equal(document.querySelector("#library-layout").inert,false);
+  assert.equal(document.activeElement,search);
+});
+
+test("clipboard denial offers the exact content and clears it when dismissed", async () => {
+  const {run,context,document}=setup();run(app);
+  context.navigator.clipboard={writeText:async()=>{throw new Error("denied");}};
+  const dialog=document.querySelector("#copy-manual");
+  const field=document.querySelector("#copy-manual-value");
+  const value="  exact clipboard text\nwith a second line\n";
+  await run(`copyValue(${JSON.stringify(value)})`);
+  assert.equal(dialog.open,true);
+  assert.equal(document.activeElement,field);
+  assert.equal(field.value,value);
+  assert.equal(field.selectionEnd,value.length);
+  dialog.close();
+  assert.equal(field.value,"");
+  document.execCommand=command=>command==="copy";
+  await run(`copyValue(${JSON.stringify(value)})`);
+  assert.equal(dialog.open,false);
+  assert.equal(document.querySelector("#toast").textContent,"Copied");
 });

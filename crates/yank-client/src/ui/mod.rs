@@ -62,8 +62,10 @@ struct Ui {
     search_field: ElementRef,
     history_list: ElementRef,
     focus_row: Signal<Option<String>>,
+    restore_history: Signal<Option<String>>,
     filter: Signal<String>,
     selected: Signal<String>,
+    preview_from_detail: Signal<bool>,
     prefs: Signal<Preferences>,
     drafts: Signal<HashMap<String, Draft>>,
     preference_drafts: Signal<HashMap<&'static str, String>>,
@@ -125,8 +127,10 @@ impl Ui {
             search_field: element_ref(),
             history_list: element_ref(),
             focus_row: signal(None),
+            restore_history: signal(None),
             filter: signal("all".into()),
             selected: signal(String::new()),
+            preview_from_detail: signal(false),
             cleanup_draft: signal(CleanupDraft::from_prefs(&initial)),
             cleanup_edited: signal(false),
             prefs: signal(initial),
@@ -267,21 +271,25 @@ impl Ui {
     }
 
     fn choose(&self, clip: Clip) {
-        self.editing
-            .set(self.drafts.with(|drafts| drafts.contains_key(&clip.id)));
-        self.detail_more.set(false);
-        self.pending_float.set(None);
-        let hydrated = self
-            .selected()
-            .is_some_and(|selected| selected.id == clip.id);
-        self.selected.set(clip.id.clone());
-        if !hydrated {
-            self.send(Command::Select(clip.id));
-        }
-
+        self.inspect(clip.id);
         if window().width.0 < 850.0 || !is_desktop() {
             self.page.set("detail".into());
         }
+    }
+    fn inspect(&self, id: String) {
+        if self.selected.get() == id {
+            return;
+        }
+        self.editing
+            .set(self.drafts.with(|drafts| drafts.contains_key(&id)));
+        self.detail_more.set(false);
+        self.pending_float.set(None);
+        self.selected.set(id.clone());
+        self.send(Command::Select(id));
+    }
+    fn open_preview(&self) {
+        self.preview_from_detail.set(self.page.get() == "detail");
+        self.page.set("preview".into());
     }
     fn copy(&self) {
         if let Some(clip) = self.selected() {
@@ -380,16 +388,16 @@ impl Ui {
             dismiss_keyboard();
             return true;
         }
-        let next = match self.page.get().as_str() {
-            "preview"
-                if !self.selected.get().is_empty()
-                    && (window().width.0 < 850.0 || !is_desktop()) =>
-            {
-                "detail"
-            }
+        let current = self.page.get();
+        let next = match current.as_str() {
+            "preview" if self.preview_from_detail.get() => "detail",
             "history" => return false,
             _ => "history",
         };
+        if next == "history" && matches!(current.as_str(), "detail" | "preview") {
+            let id = self.selected.get();
+            self.restore_history.set((!id.is_empty()).then_some(id));
+        }
         self.page.set(next.into());
         true
     }
@@ -849,7 +857,8 @@ fn feedback(ui: Ui) -> impl IntoElement {
                     .absolute()
                     .pointer_events(nsh_core::PointerEvents::None)
                     .right(px(16.0))
-                    .bottom(px(32.0))
+                    .bottom(percentage(1.0))
+                    .mb_2()
                     .max_w(move || px((window().width.0 - 32.0).min(420.0)))
                     .shadow_md()
                     .py_2()
@@ -899,17 +908,12 @@ fn navigate(ui: &Ui, delta: isize, focus_row: bool) {
         if id == selected {
             return;
         }
-        ui.editing
-            .set(ui.drafts.with(|drafts| drafts.contains_key(&id)));
-        ui.detail_more.set(false);
-        ui.pending_float.set(None);
-        ui.selected.set(id.clone());
+        ui.inspect(id.clone());
         if focus_row {
-            ui.focus_row.set(Some(id.clone()));
+            ui.focus_row.set(Some(id));
         }
         ui.history_list
             .scroll_to_index(index as u32, percentage(0.5), px(0.0), false);
-        ui.send(Command::Select(id));
     }
 }
 fn sidebar(ui: Ui) -> impl IntoElement {
@@ -1155,6 +1159,7 @@ fn page_title(ui: &Ui) -> String {
 
 fn header(ui: Ui) -> impl IntoElement {
     let heading = ui.clone();
+    let back = ui.clone();
     let capture = ui.clone();
     let capture_workspace = computed(move || matches!(ui.page.get().as_str(), "history" | "queue"));
     let status = ui.clone();
@@ -1236,6 +1241,15 @@ fn header(ui: Ui) -> impl IntoElement {
         .py_3()
         .border_b_1()
         .border_color(move || theme().border)
+        .child(when(move || back.page.get() == "detail", {
+            let ui = ui.clone();
+            move || {
+                let ui = ui.clone();
+                quiet_action("返回历史", move || {
+                    ui.back();
+                })
+            }
+        }))
         .child(heading)
         .child(actions)
 }
@@ -1272,6 +1286,25 @@ fn capture_now(ui: Ui) {
     });
 }
 fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
+    let restoring = ui.restore_history.get_untracked();
+    if let Some(id) = restoring.clone() {
+        let ui = ui.clone();
+        // The history owns this callback so it survives the detail controls unmounting.
+        request_animation_frame(move |_| {
+            ui.restore_history.set(None);
+            let index =
+                ui.with_history(|snapshot| snapshot?.clips.iter().position(|clip| clip.id == id));
+            if let Some(index) = index.filter(|_| ui.selected.get() == id) {
+                ui.history_list
+                    .scroll_to_index(index as u32, percentage(0.5), px(0.0), false);
+                if is_desktop() {
+                    ui.focus_row.set(Some(id));
+                }
+            } else if is_desktop() {
+                ui.search_field.focus();
+            }
+        });
+    }
     if is_desktop() {
         let search_focused = signal(false);
         ui.search_field
@@ -1359,7 +1392,7 @@ fn history(ui: Ui, desktop: Memo<bool>) -> impl IntoElement {
                         )
                         .hide_label()
                         .element_ref(&ui.search_field)
-                        .auto_focus(is_desktop())
+                        .auto_focus(is_desktop() && restoring.is_none())
                         .on_submit({
                             let ui = ui.clone();
                             move |_| desktop::paste_selected(&ui, None, WriteFormat::Original)
@@ -1629,11 +1662,22 @@ fn relative_time(timestamp: i64) -> String {
 fn compact_preview(value: &str) -> String {
     value
         .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
+        .flat_map(|word| std::iter::once(' ').chain(word.chars()))
+        .skip(1)
         .take(160)
         .collect()
+}
+
+fn png_url(clip: &Clip) -> Option<String> {
+    use base64::Engine;
+    let png = clip
+        .formats
+        .iter()
+        .find(|format| format.mime.as_deref() == Some("image/png") && !format.data.is_empty())?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&png.data)
+    ))
 }
 
 fn delete_clip(ui: Ui, clip: Clip) {
@@ -1679,15 +1723,8 @@ fn clip_art(clip: Memo<Option<Clip>>) -> impl IntoElement {
                 .into_element();
         }
         if clip.kind == "image"
-            && let Some(format) = clip.formats.iter().find(|format| {
-                format.mime.as_deref() == Some("image/png") && !format.data.is_empty()
-            })
+            && let Some(url) = png_url(&clip)
         {
-            use base64::Engine;
-            let url = format!(
-                "data:image/png;base64,{}",
-                base64::engine::general_purpose::STANDARD.encode(&format.data)
-            );
             return image(url)
                 .w(px(32.0))
                 .h(px(32.0))
@@ -1725,17 +1762,22 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
             && current.with(|clip| clip.as_ref().is_some_and(|clip| clip.id == id))
         {
             focus_row.set(None);
-            row_ref.focus();
+            if row_ref.node().is_some() {
+                row_ref.focus();
+            } else {
+                // A restored virtual row can run its first effect before its ref is attached.
+                request_animation_frame(move |_| {
+                    if current.with(|clip| clip.as_ref().is_some_and(|clip| clip.id == id)) {
+                        row_ref.focus();
+                    }
+                });
+            }
         }
     });
     row_ref.on_focus_in(move || {
         row_focused.set(true);
-        if let Some(clip) = current.get()
-            && focused.selected.get() != clip.id
-        {
-            focused.pending_float.set(None);
-            focused.selected.set(clip.id.clone());
-            focused.send(Command::Select(clip.id));
+        if let Some(clip) = current.get() {
+            focused.inspect(clip.id);
         }
     });
     row_ref.on_focus_out(move || row_focused.set(false));
@@ -1769,6 +1811,21 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
                     move |_| desktop::paste_selected(&ui, Some(at.index()), format),
                 );
             }
+            let ui = paste.clone();
+            on_key_with(
+                "space",
+                KeyOptions {
+                    when: nsh_core::keymap::When::NotEditing,
+                    for_focus: true,
+                    ..Default::default()
+                },
+                move |_| {
+                    if let Some(clip) = current.get() {
+                        ui.inspect(clip.id);
+                        ui.open_preview();
+                    }
+                },
+            );
         }
     });
     let trigger = nsh_base::button()
@@ -1818,6 +1875,11 @@ fn clip_row(ui: Ui, at: Position) -> impl IntoElement {
         .transition_colors()
         .duration(move || if reduce_motion() { 0.0_f32 } else { 120.0_f32 })
         .focus_visible(|style| style.outline(px(3.0)).outline_color(theme().ring))
+        .selected(move || {
+            current
+                .get()
+                .is_some_and(|clip| clip.id == ui.selected.get())
+        })
         .accessibility_label(move || {
             current
                 .get()
@@ -2063,7 +2125,11 @@ fn plain_paste_menu_item(ui: Ui, current: Memo<Option<Clip>>) -> impl IntoElemen
         move || {
             let ui = ui.clone();
             controls::menu_command(
-                "粘贴为纯文本（Shift+Enter）",
+                if crate::worker::can_simulate_paste() {
+                    "粘贴为纯文本（Shift+Enter）"
+                } else {
+                    "复制为纯文本（Shift+Enter）"
+                },
                 "file-text",
                 move || {
                     current.with(|clip| {
@@ -2165,17 +2231,38 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                         view()
                             .flex_row()
                             .gap_2()
-                            .child(when(is_desktop, move || {
-                                let ui = paste.clone();
-                                action("粘贴到原应用", true, move || {
-                                    if let Some(clip) = ui.selected() {
-                                        desktop::paste_record(&ui, &clip, WriteFormat::Original);
+                            .child(when(
+                                || is_desktop() && crate::worker::can_simulate_paste(),
+                                move || {
+                                    let ui = paste.clone();
+                                    action("粘贴到原应用", true, move || {
+                                        if let Some(clip) = ui.selected() {
+                                            desktop::paste_record(
+                                                &ui,
+                                                &clip,
+                                                WriteFormat::Original,
+                                            );
+                                        }
+                                    })
+                                },
+                            ))
+                            .child(when(
+                                || is_desktop() && crate::worker::can_simulate_paste(),
+                                {
+                                    let copy = copy.clone();
+                                    move || {
+                                        let copy = copy.clone();
+                                        icon_action("复制", "copy", false, move || copy.copy())
                                     }
-                                })
-                            }))
-                            .child(icon_action("复制", "copy", !is_desktop(), move || {
-                                copy.copy()
-                            })),
+                                },
+                            ))
+                            .child(when(
+                                || !is_desktop() || !crate::worker::can_simulate_paste(),
+                                move || {
+                                    let copy = copy.clone();
+                                    action("复制", true, move || copy.copy())
+                                },
+                            )),
                     )
                     .child(
                         view()
@@ -2238,7 +2325,7 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                             .child(controls::tool(
                                 "Markdown / 代码预览",
                                 "code",
-                                move || preview.page.set("preview".into()),
+                                move || preview.open_preview(),
                             ))
                             .child(quiet_action("编辑", move || editing.editing.set(true)))
                             .child(view().flex_1())
@@ -2286,21 +2373,8 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                         move || current.get().is_some_and(|clip| clip.kind == "image"),
                         move || {
                             image(move || {
-                                use base64::Engine;
                                 current
-                                    .get()
-                                    .and_then(|clip| {
-                                        clip.formats.into_iter().find(|format| {
-                                            format.mime.as_deref() == Some("image/png")
-                                        })
-                                    })
-                                    .map(|format| {
-                                        format!(
-                                            "data:image/png;base64,{}",
-                                            base64::engine::general_purpose::STANDARD
-                                                .encode(format.data)
-                                        )
-                                    })
+                                    .with(|clip| clip.as_ref().and_then(png_url))
                                     .unwrap_or_default()
                             })
                             .h(px(180.0))
@@ -3000,7 +3074,9 @@ fn settings(ui: Ui) -> impl IntoElement {
 
 fn preview(ui: Ui) -> impl IntoElement {
     let back = ui.clone();
+    let back_label = ui.preview_from_detail;
     let label = ui.clone();
+    let selected = ui.clone();
     view()
         .flex_1()
         .min_h_0()
@@ -3009,7 +3085,7 @@ fn preview(ui: Ui) -> impl IntoElement {
         .child(
             action(
                 move || {
-                    crate::l10n::tr(if window().width.0 < 850.0 || !is_desktop() {
+                    crate::l10n::tr(if back_label.get() {
                         "返回详情"
                     } else {
                         "返回历史"
@@ -3036,6 +3112,20 @@ fn preview(ui: Ui) -> impl IntoElement {
                             .text_lg()
                             .font_weight(FontWeight::SEMIBOLD),
                         )
+                        .child(when(
+                            move || selected.selected().is_some_and(|clip| clip.kind == "image"),
+                            {
+                                let ui = ui.clone();
+                                move || {
+                                    let ui = ui.clone();
+                                    image(move || {
+                                        ui.selected().as_ref().and_then(png_url).unwrap_or_default()
+                                    })
+                                    .w_full()
+                                    .h(move || px((window().height.0 * 0.55).clamp(160.0, 540.0)))
+                                }
+                            },
+                        ))
                         .child(
                             safe_text_view()
                                 .markdown(move || {
