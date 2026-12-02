@@ -261,6 +261,7 @@ pub fn field(
         .value(value)
         .on_change(changed)
         .placeholder(move || crate::l10n::tr(label))
+        .placeholder_color(move || color(theme().muted_foreground))
         .min_h(move || px(if is_desktop() { 38.0 } else { 48.0 }))
         .px_3()
         .py_2()
