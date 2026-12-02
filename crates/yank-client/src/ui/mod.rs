@@ -2377,6 +2377,7 @@ fn detail_editor(ui: Ui) -> impl IntoElement {
                                     .with(|clip| clip.as_ref().and_then(png_url))
                                     .unwrap_or_default()
                             })
+                            .object_fit(nsh_core::ResizeMode::Contain)
                             .h(px(180.0))
                         },
                     ))
@@ -3121,6 +3122,7 @@ fn preview(ui: Ui) -> impl IntoElement {
                                     image(move || {
                                         ui.selected().as_ref().and_then(png_url).unwrap_or_default()
                                     })
+                                    .object_fit(nsh_core::ResizeMode::Contain)
                                     .w_full()
                                     .h(move || px((window().height.0 * 0.55).clamp(160.0, 540.0)))
                                 }

@@ -1,5 +1,5 @@
 {
-  "name":"Yank","id":"io.github.cax.yank","version":"0.3.4","build":7,
+  "name":"Yank","id":"io.github.cax.yank","version":"0.3.5","build":8,
   "rust":".","root":"App","appearance":"system","theme":"src/ui/theme.json",
   "icon":"assets/yank-icon-512.png","android":{"targetSdk":35},
   "updater":{"github":"ca-x/yank"}
