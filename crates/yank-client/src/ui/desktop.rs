@@ -1,14 +1,17 @@
 //! Native desktop chrome, floating cards, tray and global shortcuts.
+mod cursor;
+
 use super::{
     Ui, WriteFormat,
-    controls::{action, hint, surface},
+    controls::{action, hint, quiet_action},
 };
 use crate::worker::{Command, can_simulate_paste};
 use base64::Engine;
 use nsh_base::theme;
 use nsh_core::{
-    desktop::{WindowAttributes, WindowFrame, WindowKind, WindowLevel},
+    desktop::{Display, WindowAttributes, WindowFrame, WindowKind, WindowLevel},
     element::desktop as native,
+    geometry::Point,
     prelude::*,
 };
 use yank_core::{Clip, CloseBehavior, WindowStyle};
@@ -33,6 +36,12 @@ pub(super) fn install(ui: Ui) {
             native::quit();
         } else {
             request_close(close.clone());
+        }
+    });
+    let recorder = ui.recording_hotkey;
+    native::main_window().on_focus_change(move |focused| {
+        if !focused && recorder.get().is_some() {
+            recorder.set(None);
         }
     });
     let saved_close = ui.clone();
@@ -104,15 +113,32 @@ pub(super) fn install(ui: Ui) {
                 ]),
         ));
     });
+    let prefs = ui.prefs;
+    let shortcuts = computed(move || {
+        // Linux's portal reopens the entire shortcut session on every change.
+        if os() != nsh_core::platform::Os::Linux && recorder.get().is_some() {
+            return None;
+        }
+        prefs.with(|p| {
+            Some([
+                p.hotkey_show.clone(),
+                p.hotkey_pause.clone(),
+                p.hotkey_next.clone(),
+                p.hotkey_float.clone(),
+            ])
+        })
+    });
     let state = ui.clone();
     effect(move || {
-        let p = state.prefs.get();
         native::unregister_all_global_shortcuts();
+        let Some([show_key, pause_key, next_key, float_key]) = shortcuts.get() else {
+            return;
+        };
         let show_ui = state.clone();
-        bind(&p.hotkey_show, move || show(show_ui.clone()), state.clone());
+        bind(&show_key, move || show(show_ui.clone()), state.clone());
         let pause = state.clone();
         bind(
-            &p.hotkey_pause,
+            &pause_key,
             move || {
                 let mut p = pause.prefs.get();
                 p.capture = !p.capture;
@@ -121,10 +147,10 @@ pub(super) fn install(ui: Ui) {
             state.clone(),
         );
         let queue = state.clone();
-        bind(&p.hotkey_next, move || next(queue.clone()), state.clone());
+        bind(&next_key, move || next(queue.clone()), state.clone());
         let float = state.clone();
         bind(
-            &p.hotkey_float,
+            &float_key,
             move || {
                 float.open_float();
             },
@@ -291,7 +317,12 @@ fn bind(key: &str, run: impl Fn() + 'static, ui: Ui) {
     if key.trim().is_empty() {
         return;
     }
-    let answer = native::register_global_shortcut(key, run);
+    let recorder = ui.recording_hotkey;
+    let answer = native::register_global_shortcut(key, move || {
+        if recorder.get().is_none() {
+            run();
+        }
+    });
     let name = key.to_owned();
     spawn(async move {
         if !answer.await {
@@ -304,41 +335,42 @@ fn bind(key: &str, run: impl Fn() + 'static, ui: Ui) {
 }
 pub(super) fn show(ui: Ui) {
     let p = ui.prefs.get();
-    let anchor = if p.panel_position == "tray" {
-        ui.tray_anchor.get()
-    } else {
-        None
-    };
     let screens = native::displays();
-    let screen = anchor
-        .and_then(|anchor| {
-            screens
-                .iter()
-                .find(|screen| screen.bounds.contains(&anchor.center()))
-        })
-        .or_else(|| screens.iter().find(|screen| screen.primary))
-        .or_else(|| screens.first());
-    if let Some(screen) = screen {
-        native::main_window().set_bounds(panel_frame(
-            screen.visible_bounds,
-            p.panel_size,
-            &p.panel_position,
-            anchor,
-        ));
+    let (anchor, pointer) = match p.panel_position.as_str() {
+        "tray" => (ui.tray_anchor.get(), None),
+        "cursor" => (None, cursor::position(&screens)),
+        _ => (None, None),
+    };
+    let main = native::main_window();
+    if let Some(frame) = panel_frame(&screens, p.panel_size, &p.panel_position, anchor, pointer) {
+        main.set_bounds(frame);
     }
     ui.page.set("history".into());
-    native::main_window().restore();
-    native::main_window().focus();
+    main.restore();
+    main.focus();
     ui.search_field.focus();
 }
-// Tray bounds and display bounds use the same screen coordinates in NSH.
+
+pub(super) fn panel_width(size: u32) -> u32 {
+    600 + size.min(5) * 120
+}
+
 fn panel_frame(
-    area: Bounds<Points>,
+    screens: &[Display],
     panel_size: u32,
     position: &str,
-    anchor: Option<Bounds<Points>>,
-) -> WindowFrame {
-    let width = (600.0 + (panel_size.min(5) as f32) * 120.0).min(area.size.width.0.max(0.0));
+    tray: Option<Bounds<Points>>,
+    pointer: Option<Point<Points>>,
+) -> Option<WindowFrame> {
+    let screen_at = |point| screens.iter().find(|screen| screen.bounds.contains(&point));
+    let screen = tray
+        .map(|bounds| bounds.center())
+        .or(pointer)
+        .and_then(screen_at)
+        .or_else(|| screens.iter().find(|screen| screen.primary))
+        .or_else(|| screens.first())?;
+    let area = screen.visible_bounds;
+    let width = (panel_width(panel_size) as f32).min(area.size.width.0.max(0.0));
     let height = 680.0f32.min(area.size.height.0.max(0.0));
     let left = area.origin.x.0;
     let top = area.origin.y.0;
@@ -346,8 +378,9 @@ fn panel_frame(
     let bottom = top + area.size.height.0 - height;
     let cx = (left + right) / 2.0;
     let cy = (top + bottom) / 2.0;
-    let (x, y) = match (position, anchor) {
-        ("tray", Some(anchor)) => {
+    let pointer = pointer.filter(|p| screen.bounds.contains(p));
+    let (x, y) = match (position, tray, pointer) {
+        ("tray", Some(anchor), _) => {
             let below = anchor.origin.y.0 + anchor.size.height.0 + 8.0;
             let y = if below + height <= top + area.size.height.0 {
                 below
@@ -356,19 +389,35 @@ fn panel_frame(
             };
             (anchor.center().x.0 - width / 2.0, y)
         }
-        ("top", _) => (cx, top),
-        ("bottom", _) => (cx, bottom),
-        ("left", _) => (left, cy),
-        ("right", _) => (right, cy),
+        ("cursor", _, Some(pointer)) => {
+            let beside = |coordinate, start, end, length| {
+                const GAP: f32 = 8.0;
+                let after = end - coordinate;
+                let before = coordinate - start;
+                if after >= length + GAP || after >= before {
+                    coordinate + GAP
+                } else {
+                    coordinate - length - GAP
+                }
+            };
+            (
+                beside(pointer.x.0, left, right + width, width),
+                beside(pointer.y.0, top, bottom + height, height),
+            )
+        }
+        ("top", _, _) => (cx, top),
+        ("bottom", _, _) => (cx, bottom),
+        ("left", _, _) => (left, cy),
+        ("right", _, _) => (right, cy),
         _ => (cx, cy),
     };
-    WindowFrame {
+    Some(WindowFrame {
         x: Some(px(x.clamp(left, right.max(left)))),
         y: Some(px(y.clamp(top, bottom.max(top)))),
         width: Some(px(width)),
         height: Some(px(height)),
         animated: Some(false),
-    }
+    })
 }
 
 pub(super) fn paste_selected(ui: &Ui, index: Option<usize>, format: WriteFormat) {
@@ -440,8 +489,7 @@ pub(super) fn floating(ui: Ui, clip: Clip) {
     }
     let close_ui = ui.clone();
     let close_id = id.clone();
-    let text = clip.text.clone();
-    let copy = clip.clone();
+    let picture = super::png_url(&clip);
     let label = clip.description.clone();
     let content_ui = ui.clone();
     let mut attributes = WindowAttributes::default();
@@ -464,18 +512,35 @@ pub(super) fn floating(ui: Ui, clip: Clip) {
         })
         .content(move || {
             let u = content_ui.clone();
-            let c = copy.clone();
-            surface()
+            let c = clip.clone();
+            let mut preview = view().gap_2().min_w_0();
+            if let Some(url) = &picture {
+                preview = preview.child(
+                    image(url.clone())
+                        .test_id("floating-image")
+                        .label(move || crate::l10n::tr("剪贴板图片"))
+                        .w_full()
+                        .h(px(196.0))
+                        .object_fit(nsh_core::ResizeMode::Contain),
+                );
+            }
+            if !clip.text.is_empty() {
+                preview = preview.child(
+                    super::safe_text_view()
+                        .markdown(Some(SharedString::from(clip.text.clone())))
+                        .selectable(true)
+                        .text_color(move || theme().foreground),
+                );
+            } else if picture.is_none() {
+                preview = preview.child(hint("此记录没有可预览的内容。"));
+            }
+            view()
                 .flex_1()
-                .child(hint("悬浮预览 · 已保存内容 · 保持置顶"))
-                .child(
-                    scroll().flex_1().child(
-                        super::safe_text_view()
-                            .markdown(Some(SharedString::from(text.clone())))
-                            .selectable(true)
-                            .text_color(move || theme().foreground),
-                    ),
-                )
+                .min_h_0()
+                .p_3()
+                .gap_3()
+                .bg(move || theme().card)
+                .child(scroll().flex_1().min_h_0().child(preview))
                 .child(
                     view()
                         .flex_row()
@@ -484,9 +549,7 @@ pub(super) fn floating(ui: Ui, clip: Clip) {
                         .child(action("复制已保存内容", true, move || {
                             u.copy_clip(c.clone())
                         }))
-                        .child(action("关闭", false, move || {
-                            native::current_window().close()
-                        })),
+                        .child(quiet_action("关闭", || native::current_window().close())),
                 )
         });
     if let Some(window) = native::open_window(card) {
@@ -509,5 +572,38 @@ mod quick_paste_tests {
         assert_eq!(paste_target(&clips, "deleted", None), None);
         assert_eq!(paste_target(&clips, "", Some(9)), None);
         assert_eq!(paste_target(&[], "", None), None);
+    }
+
+    #[test]
+    fn cursor_placement_uses_the_pointer_display_and_its_work_area() {
+        use nsh_core::{desktop::DisplayId, geometry::point};
+
+        let primary = Bounds::new(point(px(0.0), px(0.0)), size(px(1920.0), px(1080.0)));
+        let secondary = Bounds::new(point(px(-1600.0), px(0.0)), size(px(1600.0), px(1000.0)));
+        let work = Bounds::new(point(px(-1600.0), px(24.0)), size(px(1600.0), px(936.0)));
+        let displays = [
+            Display::new(DisplayId(1), primary, primary, true),
+            Display::new(DisplayId(2), secondary, work, false),
+        ];
+        let frame = panel_frame(
+            &displays,
+            2,
+            "cursor",
+            None,
+            Some(point(px(-80.0), px(950.0))),
+        )
+        .expect("secondary display");
+        assert_eq!((frame.x, frame.y), (Some(px(-928.0)), Some(px(262.0))));
+        let frame = panel_frame(
+            &displays,
+            2,
+            "cursor",
+            None,
+            Some(point(px(-1540.0), px(4.0))),
+        )
+        .expect("secondary display near top");
+        assert_eq!((frame.x, frame.y), (Some(px(-1532.0)), Some(px(24.0))));
+        let centered = panel_frame(&displays, 2, "cursor", None, None).expect("primary display");
+        assert_eq!((centered.x, centered.y), (Some(px(540.0)), Some(px(200.0))));
     }
 }

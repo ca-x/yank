@@ -76,8 +76,12 @@ fn owns_file(executable: &Path) -> bool {
         r"HKLM\Software\Microsoft\Windows\CurrentVersion\Uninstall",
         r"HKLM\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
     ] {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
         if std::process::Command::new("reg.exe")
             .args(["query", registry, "/s", "/f", "Yank", "/d"])
+            .creation_flags(CREATE_NO_WINDOW)
             .output()
             .is_ok_and(|output| output.status.success())
         {
@@ -99,7 +103,6 @@ fn owns_file(executable: &Path) -> bool {
 
 fn portable_installation(executable: &Path) -> Result<Installation> {
     ensure!(!managed_path(executable), MANAGED);
-    ensure!(!owns_file(executable), MANAGED);
     let root = executable.parent().context(MANAGED)?;
     let marker: serde_json::Value =
         serde_json::from_slice(&fs::read(root.join(MARKER)).context(MANAGED)?)?;
@@ -111,6 +114,7 @@ fn portable_installation(executable: &Path) -> Result<Installation> {
         marker["executable"].as_str() == executable.file_name().and_then(|name| name.to_str()),
         MANAGED
     );
+    ensure!(!owns_file(executable), MANAGED);
     Installation::directory(root, executable).context(MANAGED)
 }
 

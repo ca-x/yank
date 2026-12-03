@@ -1,6 +1,8 @@
 //! Responsive, content-first native clipboard workspace.
 mod controls;
 mod desktop;
+mod settings;
+mod shortcuts;
 use crate::l10n::text;
 use crate::{
     clipboard::WriteFormat,
@@ -71,6 +73,7 @@ struct Ui {
     preference_drafts: Signal<HashMap<&'static str, String>>,
     preference_fields: Rc<std::cell::RefCell<HashMap<&'static str, PreferenceBinding>>>,
     settings_query: Signal<String>,
+    settings_section: Signal<settings::Section>,
     recording_hotkey: Signal<Option<&'static str>>,
     cleanup_draft: Signal<CleanupDraft>,
     cleanup_edited: Signal<bool>,
@@ -138,6 +141,7 @@ impl Ui {
             preference_drafts: signal(HashMap::new()),
             preference_fields: Rc::default(),
             settings_query: signal(String::new()),
+            settings_section: signal(settings::Section::default()),
             recording_hotkey: signal(None),
             pending_float: signal(None),
             tray_anchor: signal(None),
@@ -290,6 +294,11 @@ impl Ui {
     fn open_preview(&self) {
         self.preview_from_detail.set(self.page.get() == "detail");
         self.page.set("preview".into());
+    }
+    fn open_settings_section(&self, section: settings::Section) {
+        self.settings_query.set(String::new());
+        self.settings_section.set(section);
+        self.page.set("settings".into());
     }
     fn copy(&self) {
         if let Some(clip) = self.selected() {
@@ -680,16 +689,33 @@ pub fn app() -> impl IntoElement {
         if let Some(a) = association {
             state.server.set(a.server_url);
             state.username.set(a.username);
-            state.page.set("settings".into());
+            state.open_settings_section(settings::Section::Sync);
             state
                 .notice
                 .set("对方邀请你关联账号；可以登录，也可以保持仅设备互通。".into());
         }
     });
     let state = ui.clone();
-    on_key("mod+f", move |_| {
-        state.page.set("history".into());
-        state.search_field.focus();
+    effect(move || {
+        if state.recording_hotkey.get().is_none() {
+            let search = state.clone();
+            on_key("mod+f", move |_| {
+                search.page.set("history".into());
+                search.search_field.focus();
+            });
+            let paste = state.clone();
+            on_key("ctrl+enter", move |_| {
+                if matches!(paste.page.get().as_str(), "history" | "detail" | "preview")
+                    && let Some(clip) = paste.selected().filter(|clip| !clip.text.is_empty())
+                {
+                    if is_desktop() {
+                        paste.send(Command::Copy(clip, WriteFormat::PlainText));
+                    } else {
+                        set_clipboard(clip.text);
+                    }
+                }
+            });
+        }
     });
     let state = ui.clone();
     on_key_with(
@@ -699,23 +725,15 @@ pub fn app() -> impl IntoElement {
             ..Default::default()
         },
         move |_| {
+            if state.recording_hotkey.get().is_some() {
+                state.recording_hotkey.set(None);
+                return;
+            }
             if !state.back() && is_desktop() {
                 nsh_core::element::desktop::main_window().hide();
             }
         },
     );
-    let state = ui.clone();
-    on_key("ctrl+enter", move |_| {
-        if matches!(state.page.get().as_str(), "history" | "detail" | "preview")
-            && let Some(clip) = state.selected().filter(|clip| !clip.text.is_empty())
-        {
-            if is_desktop() {
-                state.send(Command::Copy(clip, WriteFormat::PlainText));
-            } else {
-                set_clipboard(clip.text);
-            }
-        }
-    });
     let desktop = computed(|| window().width.0 >= 850.0 && is_desktop());
     let top = ui.clone();
     let side = ui.clone();
@@ -748,7 +766,7 @@ pub fn app() -> impl IntoElement {
                         }))
                         .child(dynamic(move || match content.page.get().as_str() {
                             "devices" => devices(content.clone()).into_element(),
-                            "settings" => settings(content.clone()).into_element(),
+                            "settings" => settings::page(content.clone()).into_element(),
                             "detail" => details(content.clone()).into_element(),
                             "queue" => queue(content.clone()).into_element(),
                             "preview" => preview(content.clone()).into_element(),
@@ -762,6 +780,9 @@ pub fn app() -> impl IntoElement {
         .into_element()
 }
 fn platform_shortcut(value: &str) -> String {
+    if let Ok(key) = nsh_core::keymap::Keystroke::parse_with(value, apple_keys()) {
+        return key.label(os(), apple_keys());
+    }
     value
         .split('+')
         .map(|part| {
@@ -838,7 +859,11 @@ fn feedback(ui: Ui) -> impl IntoElement {
                             .flex_1(),
                     )
                     .child(quiet_action("去设置", move || {
-                        settings.page.set("settings".into())
+                        if is_desktop() && warning.get().contains("全局快捷键") {
+                            settings.open_settings_section(settings::Section::Desktop);
+                        } else {
+                            settings.page.set("settings".into());
+                        }
                     }))
                     .child(quiet_action("关闭提示", move || {
                         dismiss.dismissed_status.set(warning.get())
@@ -1669,14 +1694,39 @@ fn compact_preview(value: &str) -> String {
 }
 
 fn png_url(clip: &Clip) -> Option<String> {
+    use ::image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
     use base64::Engine;
-    let png = clip
+    use std::borrow::Cow;
+
+    let png = if let Some(png) = clip
         .formats
         .iter()
-        .find(|format| format.mime.as_deref() == Some("image/png") && !format.data.is_empty())?;
+        .find(|format| format.mime.as_deref() == Some("image/png") && !format.data.is_empty())
+    {
+        Cow::Borrowed(png.data.as_slice())
+    } else {
+        let png = clip.formats.iter().find_map(|format| {
+            let (width, height) = format.image_rgba_dimensions()?;
+            let pixels = width.checked_mul(height)?;
+            if pixels == 0 || pixels > 16_000_000 || pixels * 4 != format.data.len() {
+                return None;
+            }
+            let mut png = Vec::new();
+            PngEncoder::new(&mut png)
+                .write_image(
+                    &format.data,
+                    width as u32,
+                    height as u32,
+                    ExtendedColorType::Rgba8,
+                )
+                .ok()?;
+            Some(png)
+        })?;
+        Cow::Owned(png)
+    };
     Some(format!(
         "data:image/png;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(&png.data)
+        base64::engine::general_purpose::STANDARD.encode(png)
     ))
 }
 
@@ -2830,7 +2880,7 @@ fn devices(ui: Ui) -> impl IntoElement {
                                         ui.server.set(selected.url);
                                     } else if choice.as_deref() == Some("login") {
                                         ui.server.set(selected.url);
-                                        ui.page.set("settings".into());
+                                        ui.open_settings_section(settings::Section::Sync);
                                     }
                                 });
                             }))
@@ -2974,105 +3024,6 @@ fn confirm_pair(ui: Ui, peer: yank_core::Peer) {
         }
     });
 }
-fn settings(ui: Ui) -> impl IntoElement {
-    let server = ui.clone();
-    let set_server = ui.clone();
-    let username = ui.clone();
-    let set_username = ui.clone();
-    let password = ui.clone();
-    let set_password = ui.clone();
-    let login = ui.clone();
-    let logout = ui.clone();
-    let guest = ui.clone();
-    let upload = ui.clone();
-    let set_upload = ui.clone();
-    let mut choices = nsh_base::radio_group().flex_row().flex_wrap().gap_1();
-    for (label, mode) in [
-        ("默认中继", "relay"),
-        ("仅直连", "direct"),
-        ("自动 NAT / 中继保底", "auto"),
-    ] {
-        let u = ui.clone();
-        let checked = ui.clone();
-        choices = choices.child(
-            nsh_base::radio()
-                .checked(move || checked.prefs.get().mode == mode)
-                .on_change(move |_: &bool| {
-                    let mut p = u.prefs.get();
-                    p.mode = mode.into();
-                    u.save(p);
-                })
-                .min_h(move || {
-                    px(if is_desktop() && window().width.0 >= 850.0 {
-                        36.0
-                    } else {
-                        48.0
-                    })
-                })
-                .px_3()
-                .py_2()
-                .border_1()
-                .rounded(move || theme().radius)
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .checked_style(|style| style.bg(theme().accent).border_color(theme().primary))
-                .focus_visible(|style| style.outline(px(2.0)).outline_color(theme().ring))
-                .child(
-                    text(move || crate::l10n::tr(label))
-                        .text_sm()
-                        .text_color(move || theme().foreground),
-                ),
-        );
-    }
-    let ditto = ui.clone();
-    let set_ditto = ui.clone();
-    let export = ui.clone();
-    let import = ui.clone();
-    view().flex_1().min_h_0().child(scroll().test_id("settings-scroll").flex_1().p_5().child(controls::page_column()
-      .child(settings_search(ui.clone()))
-      .child(view().app_class(settings_visibility(ui.clone(), "语言 / Language")).child(language_settings(ui.clone())))
-      .child(view().app_class(settings_visibility(ui.clone(), "自动清理历史")).child(cleanup_settings(ui.clone())))
-      .child(view().app_class(settings_visibility(ui.clone(), "历史显示范围")).child(history_settings(ui.clone())))
-      .child(when(is_desktop, { let ui=ui.clone(); move || desktop_settings(ui.clone()) }))
-      .child(surface().app_class(settings_visibility(ui.clone(), "这台设备")).child(title("这台设备"))
-        .child(pref_text(ui.clone(), "设备名称", "保存设备名称", |p|p.device_name.clone(), |p,v|p.device_name=v.into()))
-        .child(appearance_choices(ui.clone())))
-      .child(surface().app_class(settings_visibility(ui.clone(), "账号登录（可选）")).child(title("账号登录（可选）"))
-        .child(hint("离线记录不需要账号。登录用于发现同账号设备；服务器存储仍需单独启用。"))
-        .child(field("服务器地址，例如 https://yank.example.com",move||server.server.get(),move|s|set_server.server.set(s.into())))
-        .child(field("用户名",move||username.username.get(),move|s|set_username.username.set(s.into())))
-        .child(field("密码",move||password.password.get(),move|s|set_password.password.set(s.into())).masked(true))
-        .child(action("登录并关联此设备",true,move||{login.send(Command::Login(login.server.get(),login.username.get(),login.password.get(),0));}).disabled({let ui=ui.clone();move||ui.pending()}))
-        .child(form_feedback(ui.clone()))
-        .child(action("仅使用发现与中继，不关联账号",false,move||{let mut p=guest.prefs.get();p.detach_account();p.server_url=guest.server.get();guest.save(p);}))
-        .child(action("退出账号，继续离线使用",false,move||logout.send(Command::Logout))))
-      .child(surface().app_class(settings_visibility(ui.clone(), "数据存储")).child(title("数据存储"))
-        .child(toggle("上传并保存在服务端",move||upload.prefs.get().upload,move|enabled|{
-            if enabled {if set_upload.prefs.get().token.is_empty(){set_upload.notice.set("请先登录账号；本地历史仍可正常使用。".into());return;}
-                let u=set_upload.clone();let answer=alert_dialog().title(crate::l10n::tr("启用服务器存储？")).description(crate::l10n::tr("本机历史及后续修改将上传到当前账号的服务器存储。设备中继不需要此选项。关闭后，已上传内容仍保留在服务器。")).cancel("cancel",crate::l10n::tr("取消")).action("enable",crate::l10n::tr("启用存储")).show();
-                spawn(async move{if answer.await.is_ok_and(|a|a.action.as_deref()==Some("enable")){let mut p=u.prefs.get();p.upload=true;u.save(p);}});
-            }else{let mut p=set_upload.prefs.get();p.upload=false;set_upload.save(p);}
-        }))
-        .child(hint("默认关闭。关闭后不再上传新数据，已发出的请求可能完成；已有远端数据请在管理页删除。")))
-      .child(surface().app_class(settings_visibility(ui.clone(), "设备传输方式")).child(title("设备传输方式")).child(choices)
-        .child(hint("仅直连不经过中继；自动模式尝试 NAT 穿透并保留中继回退。实际链路状态显示在窗口底部。"))
-        .child(pref_text(ui.clone(), "中继地址（留空使用服务器提供的地址）", "保存中继地址", |p|p.relay_url.clone(), |p,v|p.relay_url=v.into())))
-      .child(surface().app_class(settings_visibility(ui.clone(), "Ditto 插件（rutis）")).child(title("Ditto 插件（rutis）"))
-        .child(toggle("接收 Ditto 推送",move||ditto.prefs.get().ditto_enabled,move|enabled|{let mut p=set_ditto.prefs.get();p.ditto_enabled=enabled;set_ditto.save(p);}))
-        .child(pref_text(ui.clone(), "Ditto 监听地址", "保存 Ditto 监听地址", |p|p.ditto_listen.clone(), |p,v|p.ditto_listen=v.into()))
-        .child(pref_text(ui.clone(), "Ditto 共享密码", "保存 Ditto 共享密码", |p|p.ditto_password.clone(), |p,v|p.ditto_password=v.into()).masked(true))
-        .child(pref_text(ui.clone(), "远端 Ditto 地址（主机:端口）", "保存远端 Ditto 地址", |p|p.ditto_remote.clone(), |p,v|p.ditto_remote=v.into()))
-        .child(hint("默认关闭，监听本机 23443。接收远端推送时，请在 Ditto 中填写本机可达地址和相同共享密码。")))
-      .child(view().app_class(settings_visibility(ui.clone(), "桌面快捷键与面板 · 剪贴板与备份设置 · 排除的应用（每行一个）")).child(extra_preferences(ui.clone())))
-      .child(surface().app_class(settings_visibility(ui.clone(), "隐私与备份")).child(title("隐私与备份"))
-        .child(hint("安卓采用前台手动记录，遵循系统剪贴板访问限制。排除表达式匹配的文字不会进入历史。"))
-        .child(pref_text(ui.clone(), "排除内容的正则表达式（可留空）", "保存排除正则", |p|p.exclude_pattern.clone(), |p,v|p.exclude_pattern=v.into()))
-        .child(action("导出全部本地记录",false,move||{let u=export.clone(); if u.pending() {return;} u.picking.set(true); spawn(async move{let result=pick_save_path(nsh_core::file_dialog::SaveDialog::new().file_name("yank-backup.json")).await;u.picking.set(false);match result {Ok(Some(path))=>u.send(Command::Export(path)),Err(error)=>u.alert.set(crate::l10n::message("无法选择导出文件：{error}", &[("error", (error).to_string())])),_=>{}}});}))
-        .child(action("导入备份",false,move||{let u=import.clone(); if u.pending() {return;} u.picking.set(true); spawn(async move{let result=pick_paths(nsh_core::file_dialog::OpenDialog::files()).await;u.picking.set(false);match result {Ok(Some(paths))=>{if let Some(path)=paths.into_iter().next(){u.send(Command::Import(path));}},Err(error)=>u.alert.set(crate::l10n::message("无法选择导入文件：{error}", &[("error", (error).to_string())])),_=>{}}});}).disabled({let ui=ui.clone();move||ui.pending()}))
-        .child(recovery_controls(ui.clone()))
-        .child(form_feedback(ui.clone()))))).child(preferences_save_bar(ui))
-}
-
 fn preview(ui: Ui) -> impl IntoElement {
     let back = ui.clone();
     let back_label = ui.preview_from_detail;
@@ -3250,17 +3201,14 @@ fn history_settings(ui: Ui) -> impl IntoElement {
                 .child(text(move || crate::l10n::tr(label)).text_sm()),
         );
     }
-    surface().child(title("历史显示范围"))
-        .child(hint("默认显示最近 3 天；加载更早可继续浏览。搜索和收藏始终覆盖全部历史。此设置不会删除记录。"))
+    surface()
+        .child(title("历史显示范围"))
         .child(choices)
-        .child(hint("粘贴或复制后在本机提前显示，不修改内容或同步版本。"))
+        .child(hint("显示范围只影响浏览。搜索和收藏覆盖全部历史。"))
 }
 
 fn desktop_settings(ui: Ui) -> impl IntoElement {
-    let mut panel = surface()
-        .app_class(settings_visibility(ui.clone(), "窗口与启动"))
-        .child(title("窗口与启动"))
-        .child(hint("窗口样式"));
+    let mut panel = surface().child(title("窗口与启动")).child(hint("窗口样式"));
     let mut styles = nsh_base::radio_group().flex_row().flex_wrap().gap_2();
     for (label, style) in [
         ("系统窗口按钮", yank_core::WindowStyle::System),
@@ -3335,12 +3283,17 @@ fn desktop_settings(ui: Ui) -> impl IntoElement {
             "最小化后继续记录与同步；退出会停止后台任务。选择会被记住，也可在设置中修改。",
         ))
         .child(pref_toggle(
-            ui,
+            ui.clone(),
             "登录系统时启动",
             |prefs| prefs.launch_at_login,
             |prefs, enabled| prefs.launch_at_login = enabled,
         ))
-        .child(hint("开机启动后在后台运行，可从托盘或快捷键打开。"))
+        .child(pref_toggle(
+            ui,
+            "静默启动",
+            |p| p.silent_start,
+            |p, v| p.silent_start = v,
+        ))
 }
 
 fn form_feedback(ui: Ui) -> impl IntoElement {
@@ -3486,117 +3439,45 @@ fn preferences_save_bar(ui: Ui) -> impl IntoElement {
             let labels = labels.clone();
             let save = save.clone();
             let discard = discard.clone();
-            surface()
-                .child(hint(move || {
-                    changed_preferences(&labels)
-                        .iter()
-                        .map(|(label, _, _)| crate::l10n::tr(label))
-                        .collect::<Vec<_>>()
-                        .join(" · ")
-                }))
+            view()
+                .border_t_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
+                .px_4()
+                .py_2()
                 .child(
-                    view()
+                    controls::page_column()
                         .flex_row()
+                        .flex_wrap()
+                        .items_center()
                         .gap_2()
-                        .child(action("保存设置修改", true, move || {
-                            let mut prefs = save.prefs.get();
-                            for (_, value, binding) in changed_preferences(&save) {
-                                (binding.set)(&mut prefs, &value);
-                            }
-                            save.save(prefs);
-                        }))
-                        .child(quiet_action("放弃修改", move || {
-                            discard.preference_drafts.set(HashMap::new())
-                        })),
+                        .child(view().flex_1().min_w(px(140.0)).child(hint(move || {
+                            crate::l10n::message(
+                                "{0} 项未保存的修改",
+                                &[("0", changed_preferences(&labels).len().to_string())],
+                            )
+                        })))
+                        .child(
+                            view()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(quiet_action("放弃修改", move || {
+                                    discard.preference_drafts.set(HashMap::new())
+                                }))
+                                .child(action("保存设置修改", true, move || {
+                                    let mut prefs = save.prefs.get();
+                                    for (_, value, binding) in changed_preferences(&save) {
+                                        (binding.set)(&mut prefs, &value);
+                                    }
+                                    save.save(prefs);
+                                })),
+                        ),
                 )
         },
     )
 }
 
-fn settings_visibility(ui: Ui, keywords: &'static str) -> impl Fn() -> Option<SharedString> {
-    let keywords = match keywords {
-        "窗口与启动" => {
-            "窗口与启动 · 登录系统时启动 · 自动检查并下载更新 · 关闭窗口时 · 窗口样式"
-        }
-        "这台设备" => "这台设备 · 设备名称 · 外观",
-        "隐私与备份" => {
-            "隐私与备份 · 排除内容的正则表达式（可留空） · 导出全部本地记录 · 导入备份"
-        }
-        "数据存储" => "数据存储 · 上传并保存在服务端",
-        "设备传输方式" => {
-            "设备传输方式 · 默认中继 · 仅直连 · 自动 NAT / 中继保底 · 中继地址（留空使用服务器提供的地址）"
-        }
-        "Ditto 插件（rutis）" => {
-            "Ditto 插件（rutis） · Ditto 监听地址 · Ditto 共享密码 · 远端 Ditto 地址（主机:端口）"
-        }
-        "桌面快捷键与面板 · 剪贴板与备份设置 · 排除的应用（每行一个）" => {
-            "桌面快捷键与面板 · 剪贴板与备份设置 · 排除的应用（每行一个） · 隐私与备份 · 每日自动备份 · 显示面板快捷键 · 顺序复制快捷键 · 暂停记录快捷键 · 悬浮卡片快捷键"
-        }
-        _ => keywords,
-    };
-    move || {
-        let query = ui.settings_query.get().trim().to_lowercase();
-        let translated = keywords
-            .split('·')
-            .map(|word| crate::l10n::tr(word.trim()))
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase();
-        Some(SharedString::from(
-            if query.is_empty() || translated.contains(&query) || keywords.contains(&query) {
-                "flex flex-col"
-            } else {
-                "hidden"
-            },
-        ))
-    }
-}
-
-fn settings_search(ui: Ui) -> impl IntoElement {
-    let read = ui.clone();
-    let write = ui.clone();
-    let mut navigation = view().flex_row().flex_wrap().gap_1();
-    for label in [
-        "全部设置",
-        "语言 / Language",
-        "自动清理历史",
-        "账号登录（可选）",
-        "桌面快捷键与面板",
-        "隐私与备份",
-    ] {
-        let ui = ui.clone();
-        let current = ui.clone();
-        navigation = navigation.child(
-            quiet_action(label, move || {
-                ui.settings_query.set(if label == "全部设置" {
-                    String::new()
-                } else {
-                    crate::l10n::tr(label)
-                })
-            })
-            .bg(move || {
-                let query = current.settings_query.get();
-                if (label == "全部设置" && query.is_empty()) || query == crate::l10n::tr(label)
-                {
-                    theme().accent
-                } else {
-                    theme().background
-                }
-            }),
-        );
-    }
-    view()
-        .gap_2()
-        .child(
-            field(
-                "搜索设置",
-                move || read.settings_query.get(),
-                move |value| write.settings_query.set(value.into()),
-            )
-            .hide_label(),
-        )
-        .child(navigation)
-}
 fn pref_toggle(
     ui: Ui,
     label: &'static str,
@@ -3614,232 +3495,6 @@ fn pref_toggle(
         },
     )
 }
-fn extra_preferences(ui: Ui) -> impl IntoElement {
-    let mut panel = surface().child(title("剪贴板与备份设置"))
-        .child(pref_toggle(ui.clone(), "后续远端变更写入系统剪贴板", |p|p.apply_remote, |p,v|p.apply_remote=v))
-        .child(hint("首次历史同步不写入系统剪贴板。此开关控制后续远端内容变更；安卓受系统限制，仅支持前台手动复制。"))
-        .child(pref_text(ui.clone(), "排除的应用（每行一个）", "保存排除的应用", |p|p.excluded_apps.clone(), |p,v|p.excluded_apps=v.into()).multiline(true))
-        .child(pref_toggle(ui.clone(), "每日自动备份", |p|p.backup_daily, |p,v|p.backup_daily=v));
-    if is_desktop() {
-        panel = panel
-            .child(title("桌面快捷键与面板"))
-            .child(shortcut_preferences(ui.clone()))
-            .child(pref_toggle(
-                ui.clone(),
-                "静默启动",
-                |p| p.silent_start,
-                |p, v| p.silent_start = v,
-            ));
-        let mut sizes = nsh_base::radio_group().flex_row().flex_wrap().gap_1();
-        for value in 0..=5 {
-            let read = ui.clone();
-            let write = ui.clone();
-            sizes = sizes.child(
-                nsh_base::radio()
-                    .checked(move || read.prefs.get().panel_size == value)
-                    .on_change(move |checked: &bool| {
-                        if *checked {
-                            let mut prefs = write.prefs.get();
-                            prefs.panel_size = value;
-                            write.save(prefs);
-                        }
-                    })
-                    .min_h(move || {
-                        px(if is_desktop() && window().width.0 >= 850.0 {
-                            36.0
-                        } else {
-                            48.0
-                        })
-                    })
-                    .px_3()
-                    .rounded(px(6.0))
-                    .bg(move || theme().card)
-                    .checked_style(|style| style.bg(theme().accent))
-                    .child(text(value.to_string()).text_sm()),
-            );
-        }
-        panel = panel.child(hint("面板大小")).child(sizes);
-        let mut positions = nsh_base::radio_group().flex_row().flex_wrap().gap_1();
-        for (label, position) in [
-            ("居中", "center"),
-            ("顶部", "top"),
-            ("底部", "bottom"),
-            ("左侧", "left"),
-            ("右侧", "right"),
-            ("托盘附近", "tray"),
-        ] {
-            let read = ui.clone();
-            let write = ui.clone();
-            positions = positions.child(
-                nsh_base::radio()
-                    .checked(move || read.prefs.get().panel_position == position)
-                    .on_change(move |_: &bool| {
-                        let mut p = write.prefs.get();
-                        p.panel_position = position.into();
-                        write.save(p);
-                    })
-                    .min_h(px(48.0))
-                    .p_3()
-                    .border_1()
-                    .border_color(move || theme().border)
-                    .checked_style(|s| s.bg(theme().accent).border_color(theme().primary))
-                    .child(
-                        text(move || crate::l10n::tr(label)).text_color(move || theme().foreground),
-                    ),
-            );
-        }
-        panel = panel.child(hint("面板位置")).child(positions)
-            .child(hint("托盘附近：使用最近一次托盘点击提供的位置。系统未提供坐标时居中显示；Linux 不提供托盘坐标。"));
-        if let Some(reason) = crate::integration::update_unavailable_reason() {
-            panel = panel.child(hint(reason));
-        } else {
-            let check = ui.clone();
-            panel = panel
-            .child(pref_toggle(ui.clone(), "自动检查并下载更新", |p|p.auto_update, |p,v|p.auto_update=v))
-            .child(hint("使用 NSH Updater，默认关闭。开启后每日检查 GitHub 发布清单，校验 SHA256 后替换便携版程序目录，下次启动生效。请勿在程序目录存放个人文件。包管理器安装不使用应用内更新。"))
-            .child(action("检查并下载更新", false, move || check.send(Command::CheckUpdate)));
-        }
-    } else {
-        panel = panel
-            .child(hint(
-                "安卓请前往 GitHub 发布页手动下载安装更新；应用内不会自动替换 APK。",
-            ))
-            .child(action("打开更新下载页", false, {
-                let ui = ui.clone();
-                move || {
-                    let ui = ui.clone();
-                    spawn(async move {
-                        if !open_url("https://github.com/ca-x/yank/releases").await {
-                            ui.notice.set("无法打开发布页，请检查系统浏览器".into());
-                        }
-                    });
-                }
-            }));
-    }
-    panel.child(form_feedback(ui))
-}
-
-fn shortcut_preferences(ui: Ui) -> impl IntoElement {
-    let recorder = ui.clone();
-    effect(move || {
-        let Some(label) = recorder.recording_hotkey.get() else {
-            return;
-        };
-        let cancel = recorder.clone();
-        on_key_with(
-            "escape",
-            KeyOptions {
-                when: nsh_core::keymap::When::Always,
-                ..Default::default()
-            },
-            move |_| cancel.recording_hotkey.set(None),
-        );
-        let keys = (b'a'..=b'z')
-            .map(|key| char::from(key).to_string())
-            .chain((0..=9).map(|key| key.to_string()))
-            .chain((1..=12).map(|key| format!("f{key}")));
-        for key in keys {
-            for modifiers in [
-                "mod",
-                "alt",
-                "mod+shift",
-                "mod+alt",
-                "alt+shift",
-                "mod+alt+shift",
-            ] {
-                let shortcut = format!("{modifiers}+{key}");
-                if !nsh_core::keymap::Keystroke::parse(&shortcut, os())
-                    .is_ok_and(|key| key.reserved(os()).is_none())
-                {
-                    continue;
-                }
-                let ui = recorder.clone();
-                let value = shortcut.clone();
-                on_key_with(
-                    &shortcut,
-                    KeyOptions {
-                        when: nsh_core::keymap::When::Always,
-                        ..Default::default()
-                    },
-                    move |_| {
-                        ui.preference_drafts.update(|drafts| {
-                            drafts.insert(label, value.clone());
-                        });
-                        ui.recording_hotkey.set(None);
-                    },
-                );
-            }
-        }
-    });
-    let mut fields = view().gap_3();
-    for (label, save_label, get, set) in [
-        (
-            "显示面板快捷键",
-            "保存显示面板快捷键",
-            (|p: &Preferences| p.hotkey_show.clone()) as fn(&Preferences) -> String,
-            (|p: &mut Preferences, value: &str| p.hotkey_show = value.into())
-                as fn(&mut Preferences, &str),
-        ),
-        (
-            "队列下一条快捷键",
-            "保存队列下一条快捷键",
-            |p: &Preferences| p.hotkey_next.clone(),
-            |p: &mut Preferences, value: &str| p.hotkey_next = value.into(),
-        ),
-        (
-            "暂停记录快捷键",
-            "保存暂停记录快捷键",
-            |p: &Preferences| p.hotkey_pause.clone(),
-            |p: &mut Preferences, value: &str| p.hotkey_pause = value.into(),
-        ),
-        (
-            "悬浮卡片快捷键",
-            "保存悬浮卡片快捷键",
-            |p: &Preferences| p.hotkey_float.clone(),
-            |p: &mut Preferences, value: &str| p.hotkey_float = value.into(),
-        ),
-    ] {
-        let _ = save_label;
-        ui.preference_fields
-            .borrow_mut()
-            .insert(label, PreferenceBinding { get, set });
-        let read = ui.clone();
-        let record = ui.clone();
-        let clear = ui.clone();
-        fields = fields.child(
-            view().gap_1().child(hint(label)).child(
-                view()
-                    .flex_row()
-                    .gap_2()
-                    .child(action(
-                        move || {
-                            if read.recording_hotkey.get() == Some(label) {
-                                return crate::l10n::tr("请按组合键，Esc 取消");
-                            }
-                            let value = read
-                                .preference_drafts
-                                .with(|drafts| drafts.get(label).cloned())
-                                .unwrap_or_else(|| get(&read.prefs.get()));
-                            if value.is_empty() {
-                                crate::l10n::tr("点击录入快捷键")
-                            } else {
-                                platform_shortcut(&value)
-                            }
-                        },
-                        false,
-                        move || record.recording_hotkey.set(Some(label)),
-                    ))
-                    .child(quiet_action("清除快捷键", move || {
-                        clear.preference_drafts.update(|drafts| {
-                            drafts.insert(label, String::new());
-                        })
-                    })),
-            ),
-        );
-    }
-    fields.child(hint("点击快捷键后按下组合键；清除可关闭。修改后统一保存。"))
-}
-
 fn recovery_controls(ui: Ui) -> impl IntoElement {
     let pending = ui.clone();
     when(

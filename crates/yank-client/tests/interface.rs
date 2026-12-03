@@ -7,7 +7,7 @@ fn offline_client_exposes_history_and_settings_without_login() -> Result<(), Str
     app.wait_for("全部记录")?;
     app.wait_for("复制过的内容，会留在这里")?;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("账号与同步")?;
     app.wait_for("账号登录（可选）")?;
     app.wait_for("上传并保存在服务端")?;
     assert!(app.shows("隐私与备份"));
@@ -159,6 +159,7 @@ fn settings_inputs_and_switches_fit_the_viewport() -> Result<(), String> {
     let mut fixture = Fixture::start(1180.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置与账号")?;
+    app.press("历史与剪贴板")?;
     app.wait_for("启用自动清理")?;
     for width in [1180.0, 390.0] {
         app.set_viewport(size(px(width), px(900.0)))?;
@@ -358,7 +359,7 @@ fn quick_paste_keys_leave_settings_alone_and_escape_hides_history() -> Result<()
     let mut fixture = Fixture::start(1120.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置与账号")?;
-    app.wait_for("账号登录（可选）")?;
+    app.wait_for("这台设备")?;
     app.press_key("mod+1")?;
     assert!(
         app.window_state("main")?
@@ -457,6 +458,7 @@ fn headless_narrow_settings_exposes_exclusive_transport_and_saved_preferences() 
     let mut fixture = Fixture::start(849.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置")?;
+    app.press("账号与同步")?;
     app.wait_for("账号登录（可选）")?;
     app.wait_for("设备传输方式")?;
     assert_eq!(
@@ -487,25 +489,8 @@ fn headless_narrow_settings_exposes_exclusive_transport_and_saved_preferences() 
     wait_store(app, "saved transport", || {
         fixture.store.preferences().unwrap().mode == "auto"
     })?;
-    for label in [
-        "后续远端变更写入系统剪贴板",
-        "排除的应用（每行一个）",
-        "每日自动备份",
-        "同时清理超过天数的记录（0 为不按时间清理）",
-        "显示面板快捷键",
-        "队列下一条快捷键",
-        "暂停记录快捷键",
-        "悬浮卡片快捷键",
-        "静默启动",
-        "面板位置",
-        "登录系统时启动",
-    ] {
-        assert!(app.shows(label), "missing preference {label}");
-    }
-    assert!(!app.shows("自动检查并下载更新"));
-    assert!(
-        app.shows("由软件包管理器安装或安装来源未确认，请使用原安装渠道更新；应用内更新已禁用。")
-    );
+    assert!(!app.shows("显示面板快捷键"));
+    assert!(!app.shows("每日自动备份"));
     app.press("后续远端变更写入系统剪贴板")?;
     wait_store(app, "remote apply disabled", || {
         !fixture.store.preferences().unwrap().apply_remote
@@ -528,6 +513,25 @@ fn headless_narrow_settings_exposes_exclusive_transport_and_saved_preferences() 
         );
         assert!(node.bounds.size.height.0 >= 48.0);
     }
+    app.press("桌面快捷键与面板")?;
+    app.wait_for("显示面板快捷键")?;
+    app.wait_for("面板位置")?;
+    assert!(!app.shows("账号登录（可选）"));
+    assert_eq!(
+        app.screen()
+            .accessibility_state("role:radio[光标处]")?
+            .checked,
+        Some(Checked::True),
+    );
+    replace_input(app, "搜索设置", "每日自动备份")?;
+    app.wait_for("每日自动备份")?;
+    assert!(!app.shows("显示面板快捷键"));
+    replace_input(app, "搜索设置", "无匹配的词")?;
+    app.wait_for("没有匹配的设置")?;
+    app.press("通用")?;
+    app.wait_for("登录系统时启动")?;
+    app.wait_for("静默启动")?;
+    app.wait_for("由软件包管理器安装或安装来源未确认，请使用原安装渠道更新；应用内更新已禁用。")?;
     Ok(())
 }
 
@@ -542,7 +546,7 @@ fn headless_settings_regex_draft_survives_slow_typing_rejection_and_navigation()
     let app = &mut fixture.app;
     let label = "排除内容的正则表达式（可留空）";
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("隐私与备份")?;
     app.wait_for(label)?;
     assert!(app.screen().press_target("保存设置修改")?.is_none());
     app.type_text(label, "[")?;
@@ -574,7 +578,6 @@ fn headless_settings_regex_draft_survives_slow_typing_rejection_and_navigation()
     );
     app.back()?;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
     wait_input(app, label, "[")?;
     app.type_text(label, "ab]")?;
     wait_settings_snapshot(app)?;
@@ -596,10 +599,15 @@ fn headless_settings_text_drafts_do_not_leak_into_toggle_saves() -> Result<(), S
     let mut fixture = Fixture::start_with_clock(849.0, true, clips(), true)?;
     let app = &mut fixture.app;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("桌面快捷键与面板")?;
     app.wait_for("显示面板快捷键")?;
     let original = fixture.store.preferences().unwrap();
     app.press("Ctrl+Shift+V")?;
+    app.wait_for("请按组合键，Esc 取消")?;
+    app.press_key("escape")?;
+    app.wait_for("Ctrl+Shift+V")?;
+    app.press("Ctrl+Shift+V")?;
+    app.press_key("mod+alt+n")?;
     app.wait_for("请按组合键，Esc 取消")?;
     app.press_key("mod+shift+k")?;
     wait_settings_snapshot(app)?;
@@ -610,36 +618,37 @@ fn headless_settings_text_drafts_do_not_leak_into_toggle_saves() -> Result<(), S
     let fields = [
         (
             "中继地址（留空使用服务器提供的地址）",
-            "保存中继地址",
+            "账号与同步",
             "ws://127.0.0.1:9",
             (|p: &Preferences| p.relay_url.clone()) as fn(&Preferences) -> String,
         ),
         (
             "Ditto 监听地址",
-            "保存 Ditto 监听地址",
+            "账号与同步",
             "127.0.0.1:23444",
             |p: &Preferences| p.ditto_listen.clone(),
         ),
         (
             "Ditto 共享密码",
-            "保存 Ditto 共享密码",
+            "账号与同步",
             "secret",
             |p: &Preferences| p.ditto_password.clone(),
         ),
         (
             "远端 Ditto 地址（主机:端口）",
-            "保存远端 Ditto 地址",
+            "账号与同步",
             "host:23443",
             |p: &Preferences| p.ditto_remote.clone(),
         ),
         (
             "排除的应用（每行一个）",
-            "保存排除的应用",
+            "隐私与备份",
             "Editor\nTerminal",
             |p: &Preferences| p.excluded_apps.clone(),
         ),
     ];
-    for (label, _, value, get) in fields {
+    for (label, section, value, get) in fields {
+        app.press(section)?;
         app.clear(label)?;
         let first = &value[..1];
         app.type_text(label, first)?;
@@ -657,7 +666,8 @@ fn headless_settings_text_drafts_do_not_leak_into_toggle_saves() -> Result<(), S
         fixture.store.preferences().unwrap().backup_daily != original.backup_daily
     })?;
     wait_settings_snapshot(app)?;
-    for (label, _, value, get) in fields {
+    for (label, section, value, get) in fields {
+        app.press(section)?;
         assert_eq!(
             get(&fixture.store.preferences().unwrap()),
             get(&original),
@@ -669,7 +679,8 @@ fn headless_settings_text_drafts_do_not_leak_into_toggle_saves() -> Result<(), S
         fixture.store.preferences().unwrap().hotkey_show,
         original.hotkey_show
     );
-    assert!(app.shows("Ctrl+Shift+K"));
+    app.press("桌面快捷键与面板")?;
+    app.wait_for("Ctrl+Shift+K")?;
     app.press("保存设置修改")?;
     for (_, _, value, get) in fields {
         wait_store(app, "grouped text preference saved", || {
@@ -839,6 +850,7 @@ fn headless_pending_login_disables_duplicate_login_import_and_ditto() -> Result<
     app.press("Alpha clip")?;
     wait_input(app, "编辑文字", "alpha saved")?;
     app.press("设置")?;
+    app.press("账号与同步")?;
     app.wait_for("账号登录（可选）")?;
     app.type_text(
         "服务器地址，例如 https://yank.example.com",
@@ -849,6 +861,7 @@ fn headless_pending_login_disables_duplicate_login_import_and_ditto() -> Result<
     app.press("登录并关联此设备")?;
     app.wait_for("正在登录…")?;
     assert!(app.screen().press_target("登录并关联此设备")?.is_none());
+    app.press("隐私与备份")?;
     assert!(app.screen().press_target("导入备份")?.is_none());
     app.press("记录")?;
     app.press("Alpha clip")?;
@@ -858,6 +871,7 @@ fn headless_pending_login_disables_duplicate_login_import_and_ditto() -> Result<
         .join()
         .map_err(|_| "fixture HTTP server panicked".to_string())?;
     app.press("设置")?;
+    app.press("账号与同步")?;
     app.wait_for("账号登录（可选）")?;
     app.wait_until(
         "form error and footer error",
@@ -894,7 +908,7 @@ fn headless_failed_recovery_preserves_backup_and_offers_retry() -> Result<(), St
             .any(|d| d.title.as_deref() == Some("本地历史文件不存在，恢复自动备份？"))
     })?;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("隐私与备份")?;
     wait_screen(&mut app, "retry enabled after failed recovery", |screen| {
         screen.enabled("重试恢复自动备份").unwrap_or(false)
     })?;
@@ -924,17 +938,50 @@ fn headless_desktop_floating_card_reopens_after_native_close() -> Result<(), Str
     app.press("Alpha clip")?;
     wait_input(app, "编辑文字", "alpha saved")?;
     app.press("悬浮为置顶卡片")?;
-    app.wait_for("悬浮预览 · 已保存内容 · 保持置顶")?;
+    app.wait_for("复制已保存内容")?;
     assert!(app.window_state(&id)?.is_some());
     app.press_window_close(&id)?;
     assert!(app.window_state(&id)?.is_none());
     app.press("悬浮为置顶卡片")?;
-    app.wait_for("悬浮预览 · 已保存内容 · 保持置顶")?;
+    app.wait_for("复制已保存内容")?;
     assert!(
         app.window_state(&id)?.is_some(),
         "closed window handles must not suppress reopening"
     );
     Ok(())
+}
+
+#[test]
+fn headless_floating_card_renders_the_saved_picture() -> Result<(), String> {
+    let mut records = clips();
+    let image = Clip::from_formats(
+        "fixture",
+        "Screenshot",
+        vec![ClipFormat {
+            format: "PNG".into(),
+            mime: Some("image/png".into()),
+            data: include_bytes!("../assets/yank-icon-32.png").to_vec(),
+        }],
+    );
+    let id = format!("floating:{}", image.id);
+    records.push(image);
+    let mut fixture = Fixture::start(850.0, true, records)?;
+    fixture.app.press("Screenshot")?;
+    fixture.app.wait_for("悬浮为置顶卡片")?;
+    fixture.app.press("悬浮为置顶卡片")?;
+    assert!(fixture.app.window_state(&id)?.is_some());
+    wait_screen(
+        &mut fixture.app,
+        "saved picture in the floating window",
+        |screen| {
+            screen.layout_nodes().iter().any(|node| {
+                node.test_id.as_deref() == Some("floating-image")
+                    && !node.hidden
+                    && node.bounds.size.width.0 > 0.0
+                    && node.bounds.size.height.0 > 0.0
+            })
+        },
+    )
 }
 
 #[test]
@@ -979,7 +1026,7 @@ fn headless_tray_click_places_panel_at_anchor_and_falls_back_without_coordinates
     let mut fixture = Fixture::start(849.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("桌面快捷键与面板")?;
     app.wait_for("托盘附近")?;
     app.press("托盘附近")?;
     wait_store(app, "tray position persisted", || {
@@ -1080,12 +1127,15 @@ fn headless_language_switch_rebinds_controls_and_preserves_user_content() -> Res
         .map_err(|e| e.to_string())?;
     let app = &mut fixture.app;
     app.press("设置与账号")?;
+    app.press("历史与剪贴板")?;
     app.wait_for("保留最新的未收藏记录总数")?;
     replace_input(app, "保留最新的未收藏记录总数", "4321")?;
+    app.press("通用")?;
     app.press("English")?;
     app.wait_for("Settings and account")?;
-    app.wait_for("Enable automatic cleanup")?;
     app.wait_for("Device name")?;
+    app.press("History and clipboard")?;
+    app.wait_for("Enable automatic cleanup")?;
     wait_input(app, "Keep latest unpinned records (total)", "4321")?;
     wait_store(app, "language persisted", || {
         fixture.store.preferences().unwrap().language == "en"
@@ -1098,9 +1148,10 @@ fn headless_language_switch_rebinds_controls_and_preserves_user_content() -> Res
     wait_input(app, "Board name", "文字")?;
     assert!(app.shows("设置"), "renamed seeded list must stay unchanged");
     app.press("Settings and account")?;
+    app.press("General")?;
     app.wait_for("中文")?;
     app.press("中文")?;
-    app.wait_for("上传并保存在服务端")?;
+    app.wait_for("设备名称")?;
     wait_store(app, "Chinese persisted", || {
         fixture.store.preferences().unwrap().language == "zh"
     })?;
@@ -1113,7 +1164,7 @@ fn headless_cleanup_rejects_invalid_drafts_and_requires_destructive_confirmation
     let mut fixture = Fixture::start(849.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("历史与剪贴板")?;
     app.wait_for("启用自动清理")?;
     app.press("启用自动清理")?;
     replace_input(app, "保留最新的未收藏记录总数", "1")?;
@@ -1156,7 +1207,7 @@ fn headless_per_type_cleanup_draft_does_not_overwrite_policy_when_invalid() -> R
     let mut fixture = Fixture::start(849.0, true, clips())?;
     let app = &mut fixture.app;
     app.press("设置")?;
-    app.wait_for("账号登录（可选）")?;
+    app.press("历史与剪贴板")?;
     app.press("按类型分别保留")?;
     for label in [
         "文字保留条数",

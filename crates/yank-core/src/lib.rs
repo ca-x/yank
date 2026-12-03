@@ -421,7 +421,7 @@ impl Default for Preferences {
             cleanup: CleanupPolicy::default(),
             backup_daily: true,
             excluded_apps: String::new(),
-            panel_position: "center".into(),
+            panel_position: "cursor".into(),
             panel_size: 3,
             silent_start: false,
             hotkey_show: "mod+shift+v".into(),

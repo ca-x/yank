@@ -30,6 +30,7 @@ class Element {
     };
   }
   get className() {return this.attributes.class || "";}
+  get childElementCount() {return this.children.length;}
   set className(value) {this.attributes.class = value;}
   setAttribute(name, value) {this.attributes[name] = String(value);}
   getAttribute(name) {return this.attributes[name] ?? null;}
@@ -215,6 +216,7 @@ test("dynamic strings use known keys and have no untranslated prose", () => {
     "nearest", "label", "clip-origin", "clip-source", "row-check", "empty-library", "account-actions", "pointerdown",
     "visible", ".clip-time[data-timestamp]", "aria-busy", "compositionend", "input[data-check-id]", "\\u00a0", "image/png", "delete", "dialog", "href", "undefined",
     "[data-theme-choice]", "[data-record-title]", "day-heading", "selectable-row", "input", "checkbox", "type", "yank-backup.json", "pinned",
+    "day-group", "day-group-", "day-list", "h2", "ul", "li", "list", "id", "aria-labelledby", "summary", "input,textarea,select,summary",
     "", " ", " selected", " · ", "—", "↗", "▤", "▧", "T", "use strict",
     "(max-width:1080px)", "(prefers-color-scheme: dark)", ".clip-row", "[data-view]",
     "button,a,[role=button]", "input,textarea,select", "/", "AbortError", "ArrowDown", "ArrowUp",

@@ -32,6 +32,8 @@ h3 { font-size: 16px; font-weight: 600 }
 .muted, small { font-size: .93rem; color: var(--muted) }
 .kubai-icon { display: block; width: 24px; height: 24px; flex-shrink: 0; object-fit: contain }
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+.skip-link { position: fixed; z-index: 6; inset: 12px auto auto 12px; padding: 8px 12px; color: var(--on-primary); background: var(--primary); border-radius: 6px }
+.skip-link:not(:focus) { clip-path: inset(50%) }
 .button, .quiet, .nav-item { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 7px }
 .button, .quiet { min-height: 40px; justify-content: center; font-size: 13px; line-height: 1.35 }
 .button { padding: 9px 14px; font-weight: 600; background: var(--primary); color: var(--on-primary); box-shadow: 0 1px 2px #102a1c1c }
@@ -52,6 +54,7 @@ button:active:enabled { filter: brightness(.93) }
 }
 .shell { display: grid; grid-template-columns: clamp(200px, 17vw, 248px) minmax(0, 1fr); min-height: 100dvh }
 .sidebar { position: sticky; top: 0; height: 100dvh; overflow-y: auto; display: flex; flex-direction: column; padding: 24px 16px 16px; background: var(--rail); border-right: 1px solid var(--border) }
+#connect-mobile { display: none }
 .brand { display: flex; align-items: center; gap: 12px; padding: 0 10px; margin-bottom: 26px; font-size: 26px; font-weight: 700; letter-spacing: -1px }
 .brandmark img { display: block; width: 36px; height: 40px; object-fit: contain }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0 }
@@ -77,9 +80,16 @@ select { min-height: 40px; border: 1px solid var(--border); border-radius: 7px; 
 .page-heading p { color: var(--muted); margin-top: 6px }
 #refresh { flex-shrink: 0 }
 .library-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 16px }
+#export-options { position: relative; flex-shrink: 0 }
+#export-options summary { cursor: pointer; list-style: none }
+#export-options summary::-webkit-details-marker { display: none }
+#export-options summary::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1px 1px 0; rotate: 45deg; margin: -3px 1px 0 3px }
+.export-actions { position: absolute; z-index: 2; inset: calc(100% + 5px) 0 auto auto; min-width: max-content; display: grid; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--raised-shadow) }
+.export-actions .quiet { justify-content: start; padding-inline: 12px }
 .search { display: flex; align-items: center; gap: 8px; flex: 1 1 230px; max-width: 480px; min-height: 44px; padding-inline: 12px 4px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted) }
 .search:focus-within { outline: 2px solid var(--primary); outline-offset: 2px }
 .search input { width: 100%; flex: 1; min-width: 0; min-height: 42px; border: 0; outline: none; background: transparent; color: var(--fg) }
+.search input::placeholder { color: var(--muted); opacity: 1 }
 .search input::-webkit-search-cancel-button { appearance: none }
 .search kbd { margin-inline-end: 7px }
 .search:has(#clear-search:not([hidden])) kbd { display: none }
@@ -98,7 +108,9 @@ kbd { font: 11px/1.5 ui-monospace, monospace; border: 1px solid var(--border); b
 .origin-heading { margin-left: auto }
 .bulk-actions:has(#select-all:checked) .origin-heading, .bulk-actions:has(#select-all:indeterminate) .origin-heading { display: none }
 .selectable-row:has(input:checked) .row-check { background: var(--selection) }
-.day-heading { padding: 14px 16px 4px; color: var(--muted); font-size: 12px; font-weight: 650 }
+.day-heading { padding: 12px 16px 4px; color: var(--muted); font-size: 13px; font-weight: 650 }
+.day-list { list-style: none; padding: 0; margin: 0 }
+.day-group + .day-group { border-top: 1px solid var(--border) }
 .selectable-row { display: flex; align-items: stretch; padding-inline: 4px; border-bottom: 1px solid var(--border) }
 .selectable-row:last-child { border-bottom: 0; margin-bottom: 4px }
 .row-copy { flex: 0 0 44px; align-self: center; height: 44px; padding: 0 }
@@ -121,7 +133,9 @@ input[type=checkbox] { accent-color: var(--primary); width: 16px; height: 16px; 
 .pin-marker, .tag { display: inline-block; border-radius: 4px; padding: 2px 6px; font-size: 11px; font-weight: 550; color: var(--primary); background: var(--selection) }
 .pin-marker { flex-shrink: 0 }
 .inspector { position: sticky; top: 16px; max-height: calc(100dvh - 32px); overflow: auto; padding: 0 18px 18px; overscroll-behavior: contain }
-.inspector-heading { padding: 0; margin-bottom: 16px }
+.inspector-heading { position: sticky; top: 0; z-index: 1; padding: 0; margin-bottom: 16px; background: var(--surface) }
+.back-detail-label { display: none }
+#detail :is(h2, button, a, pre) { scroll-margin-top: 58px }
 .detail-empty, .empty { text-align: center; color: var(--muted) }
 .detail-empty { padding: 58px 4px 64px; line-height: 1.8 }
 .empty { padding: clamp(48px, 9vh, 96px) 20px }
@@ -137,8 +151,7 @@ dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-ite
 dt { color: var(--muted) }
 dd { overflow-wrap: anywhere }
 .detail-actions, .account-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap }
-.detail-actions { padding-top: 12px }
-#copy { flex-basis: 100% }
+.detail-actions { margin-bottom: 14px }
 .detail-actions .button:last-child { margin-left: auto }
 .load-more { display: flex; margin: 16px auto }
 .library-footer { font-size: .93rem; color: var(--muted); padding-top: 16px }
@@ -159,9 +172,11 @@ dialog::backdrop { background: #0d191399; overflow: hidden; overscroll-behavior:
 .dialog-heading { flex-wrap: wrap; gap: 8px }
 .dialog-heading h2, .dialog-heading > div { flex: 1; min-width: 100px; overflow-wrap: anywhere }
 .dialog-heading .quiet { flex-shrink: 0 }
+.dialog-appearance { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding-block: 12px; margin-top: 6px; border-bottom: 1px solid var(--border); color: var(--muted) }
 .dialog-heading + p, #settings-description, #confirm-delete-message { margin: 14px 0 18px; font-size: 13px }
 label:not(.checkbox, .row-check, .language-control, .mobile-filter, .sr-only) { display: block; font-size: 13px; font-weight: 550 }
 form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px; margin: 6px 0 14px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 7px; background: var(--code) }
+form input::placeholder { color: var(--muted); opacity: 1 }
 #copy-manual-value { display: block; width: 100%; min-height: 88px; padding: 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--code); font-size: 1rem; resize: vertical }
 #replacement-password, #new-password { margin-bottom: 4px }
 .checkbox { display: flex; align-items: center; gap: 8px; padding-block: 6px; margin-block: 8px; min-height: 40px }
@@ -184,28 +199,29 @@ form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px;
   .library-layout:has(.inspector.open) .history-panel,
   #library-view:has(.inspector.open) > .library-toolbar,
   .main-content:has(#library-view:not([hidden]) .inspector.open) #page-description { display: none }
+  .close-detail-label { display: none }
+  .back-detail-label { display: inline }
+  .inspector pre { max-height: none }
 }
 @media (max-width: 700px) {
   .shell { display: block }
-  .sidebar { position: static; height: auto; overflow: visible; padding: 12px var(--gutter) 0; border: 0; background: var(--rail) }
+  .sidebar { position: static; height: auto; overflow: visible; padding: 8px var(--gutter) 6px; border: 0; border-bottom: 1px solid var(--border); background: var(--rail) }
+  .sidebar-header { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+  #connect-mobile { display: inline-flex; width: 44px; padding: 0 }
   .brand { font-size: 22px; padding: 0; gap: 8px; margin: 0 }
   .brandmark img { width: 28px; height: 32px }
   .section-label, .format-nav, .sidebar-bottom, .main-nav .count { display: none }
-  .main-nav { display: flex; flex-wrap: wrap; column-gap: 4px; margin-top: 8px }
-  .main-nav .nav-item { min-height: 44px; width: auto; font-size: 12px; padding: 7px 8px; border-radius: 6px; gap: 5px }
+  .main-nav { display: flex; gap: 4px; margin-top: 6px }
+  .main-nav .nav-item { flex: 1 1 0; flex-direction: column; justify-content: center; min-width: 0; min-height: 50px; width: auto; padding: 5px 3px; gap: 3px; text-align: center; line-height: 1.2; overflow-wrap: anywhere }
+  .main-nav .nav-item.selected { box-shadow: inset 0 -2px var(--primary) }
   .main-nav .kubai-icon { width: 20px; height: 20px }
-  .topbar { min-height: 56px }
-  .topbar > span { display: none }
-  .top-actions { width: 100%; gap: 6px; flex-wrap: wrap }
-  #connect-top { margin-left: auto; width: 44px; padding: 0 }
-  #connect-top .kubai-icon { display: block }
-  #connect-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
-  .main-content { padding-block: 22px max(16px, env(safe-area-inset-bottom)) }
-  .page-heading { margin-bottom: 16px }
+  .topbar, .library-footer, .main-content:has(#library-view:not([hidden]) .inspector.open) .page-heading { display: none }
+  .main-content { padding-block: 16px max(16px, env(safe-area-inset-bottom)) }
+  .page-heading { margin-bottom: 12px }
   .page-heading p { font-size: 13px }
   #refresh { width: 44px; padding: 8px }
   #refresh > span:first-child { display: none }
-  .library-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 6px }
+  .library-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px }
   .search { grid-column: 1 / -1; max-width: none; min-width: 0; padding-inline: 10px 4px }
   .search kbd { display: none }
   .mobile-filter { display: block; min-width: 0 }
@@ -213,7 +229,7 @@ form input:not([type=checkbox]) { display: block; width: 100%; min-height: 44px;
   .mobile-filter select { width: 100%; max-width: 12rem }
   .library-toolbar .quiet { padding-inline: 8px }
   form input:not([type=checkbox]), .search input, #copy-manual-value { font-size: max(16px, 1rem) }
-  .button, .quiet, select, .nav-item, .appearance-switch .quiet { min-height: 44px }
+  .button, .quiet, select, .nav-item, .appearance-switch .quiet, #clear-search { min-height: 44px }
   .appearance-switch .quiet { width: 44px }
   .row-check { width: 44px }
   .device-header { align-items: flex-start; flex-wrap: wrap }
